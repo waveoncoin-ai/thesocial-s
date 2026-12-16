@@ -53,8 +53,8 @@ def needs_password_rehash(encrypted: str) -> bool:
 
 
 def new_password_hash(password: str) -> str:
-    if not 12 <= len(password) <= 128 or not password.strip():
-        raise HTTPException(422, "Use a password with 12 to 128 characters.")
+    if not 8 <= len(password) <= 128 or not password.strip():
+        raise HTTPException(422, "Use a password with 8 to 128 characters.")
     return password_hash(password)
 
 

@@ -228,11 +228,11 @@ function ShopLoginFields({ newShop = false }: { newShop?: boolean }) {
         required
         pattern={newShop ? "(?=.*\\S).{8}" : undefined}
         title={newShop ? "Enter exactly 8 characters" : undefined}
-        minLength={newShop ? undefined : 12}
+        minLength={newShop ? undefined : 8}
         maxLength={newShop ? undefined : 128}
       />
     </label>
-    <p className="shop-login-hint">{newShop ? "Use exactly 8 characters." : "Use at least 12 characters."} The shop owner must change it at first sign-in.</p>
+    <p className="shop-login-hint">{newShop ? "Use exactly 8 characters." : "Use at least 8 characters."} The shop owner must change it at first sign-in.</p>
   </>;
 }
 

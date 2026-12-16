@@ -71,12 +71,12 @@ export function ShopPassword({ requiredChange = false }: { requiredChange?: bool
           <input name="current_password" type="password" autoComplete="current-password" maxLength={128} required />
         </label>
         <label className="form-field">New password
-          <input name="new_password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required />
+          <input name="new_password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required />
         </label>
         <label className="form-field">Confirm new password
-          <input name="confirm_password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required />
+          <input name="confirm_password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required />
         </label>
-        <p className="shop-login-hint">Use at least 12 characters. Other devices will be signed out.</p>
+        <p className="shop-login-hint">Use at least 8 characters. Other devices will be signed out.</p>
       </fieldset>
       {mismatch && <Problem message="The new passwords don’t match." />}
       {save.error && <Problem message={save.error.message} />}
