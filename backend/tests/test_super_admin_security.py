@@ -13,6 +13,7 @@ SUPER_PASSWORD_PATH = f"{API}/auth/super-password"
 SUPER_SECURITY_PATH = f"{API}/auth/super-security"
 REVOKE_OTHERS_PATH = f"{API}/auth/super-sessions/revoke-others"
 SHOP_LOGIN = {"email": "ember-pizza@tiffinlane.test", "password": "test-shop-pass"}
+NEW_PASSWORD = "Mango#27"
 
 
 def sign_in_super(client: TestClient) -> None:
@@ -48,7 +49,7 @@ def test_super_admin_password_policy_rotation_and_seed_persistence(customer):
         assert super_primary.get(SUPER_SECURITY_PATH).json()["active_sessions"] == 2
 
         for bad_new in (
-            "short1!A",
+            "Mango#2",
             "nonumberorspecial",
             "MissingNumber!",
             "missingsymbol123",
@@ -78,8 +79,8 @@ def test_super_admin_password_policy_rotation_and_seed_persistence(customer):
             SUPER_PASSWORD_PATH,
             json={
                 "current_password": "wrong-password",
-                "new_password": "Strong#SuperPass2026",
-                "confirm_password": "Strong#SuperPass2026",
+                "new_password": NEW_PASSWORD,
+                "confirm_password": NEW_PASSWORD,
             },
         ).status_code == 400
 
@@ -88,8 +89,8 @@ def test_super_admin_password_policy_rotation_and_seed_persistence(customer):
             SUPER_PASSWORD_PATH,
             json={
                 "current_password": settings.super_password,
-                "new_password": "Strong#SuperPass2026",
-                "confirm_password": "Strong#SuperPass2026",
+                "new_password": NEW_PASSWORD,
+                "confirm_password": NEW_PASSWORD,
             },
         )
         assert updated.status_code == 200
@@ -99,7 +100,7 @@ def test_super_admin_password_policy_rotation_and_seed_persistence(customer):
 
         with SessionLocal() as db:
             account = db.scalar(select(User).where(User.email == settings.super_email))
-            assert account and valid_password("Strong#SuperPass2026", account.password_hash)
+            assert account and valid_password(NEW_PASSWORD, account.password_hash)
             assert db.get(UserSession, session_digest(prior_token)) is None
             events = db.scalars(
                 select(SecurityEvent.action).where(SecurityEvent.actor_id == account.id)
@@ -114,7 +115,7 @@ def test_super_admin_password_policy_rotation_and_seed_persistence(customer):
         ).status_code == 401
         assert super_secondary.post(
             f"{API}/auth/admin",
-            json={"email": settings.super_email, "password": "Strong#SuperPass2026", "expected_role": "super_admin"},
+            json={"email": settings.super_email, "password": NEW_PASSWORD, "expected_role": "super_admin"},
         ).status_code == 200
         assert super_primary.get(SUPER_SECURITY_PATH).json()["active_sessions"] == 2
         revoked = super_primary.post(REVOKE_OTHERS_PATH)

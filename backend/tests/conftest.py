@@ -27,6 +27,10 @@ os.environ.update(
     ALLOWED_ORIGINS="https://testserver",
     SUPER_ADMIN_EMAIL="super@tiffinlane.test",
     SUPER_ADMIN_PASSWORD="test-admin-pass",
+    CLOUDINARY_URL="",
+    CLOUDINARY_CLOUD_NAME="",
+    CLOUDINARY_API_KEY="",
+    CLOUDINARY_API_SECRET="",
 )
 
 from fastapi.testclient import TestClient

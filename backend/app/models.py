@@ -39,6 +39,7 @@ class Shop(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     stall: Mapped[str] = mapped_column(String(20))
     photo: Mapped[str] = mapped_column(String(48))
+    photo_url: Mapped[str | None] = mapped_column(String(500))
     photo_version: Mapped[str | None] = mapped_column(String(32))
     photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     # Keep the legacy non-null column so existing databases work without a migration.
@@ -63,6 +64,7 @@ class Product(Base):
     dietary: Mapped[list] = mapped_column(JSON, default=list)
     options: Mapped[list] = mapped_column(JSON, default=list)
     photo: Mapped[str] = mapped_column(String(48))
+    photo_url: Mapped[str | None] = mapped_column(String(500))
     photo_version: Mapped[str | None] = mapped_column(String(32))
     photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     available: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -302,6 +304,7 @@ class Craving(Base):
     min_price: Mapped[int | None] = mapped_column(Integer)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     photo: Mapped[str] = mapped_column(String(48), default="pizza")
+    photo_url: Mapped[str | None] = mapped_column(String(500))
     photo_version: Mapped[str | None] = mapped_column(String(32))
     photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)

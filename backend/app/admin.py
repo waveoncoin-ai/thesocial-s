@@ -12,6 +12,12 @@ from sqlalchemy.exc import IntegrityError
 
 from .analytics import Period, build_report
 from .api import DB, StaffRole
+from .cloudinary_storage import (
+    cloudinary_enabled,
+    delete_photo,
+    extract_public_id,
+    upload_photo,
+)
 from .commerce import (
     NEXT_STATUS,
     craving_json,
@@ -371,7 +377,44 @@ def editable_product(db: DB, request: Request, product_id: str) -> Product:
     return product
 
 
-def apply_product_fields(product: Product, body: ProductInput | ProductUpdate) -> None:
+def apply_entity_photo(
+    target: Shop | Product | Craving,
+    encoded: str | None,
+    *,
+    scope: str,
+    decoder=dish_photo,
+    ext: str = "webp",
+    content_type: str = "image/webp",
+) -> str | None:
+    """Validate and persist a photo to Cloudinary (when configured) or Postgres fallback."""
+    previous_url = target.photo_url
+    if not encoded:
+        target.photo_data = None
+        target.photo_url = None
+        target.photo_version = None
+        return previous_url
+    raw = decoder(encoded)
+    if cloudinary_enabled():
+        uploaded_url = upload_photo(
+            raw,
+            scope=scope,
+            entity_id=target.id,
+            filename=f"{target.id}.{ext}",
+            content_type=content_type,
+        )
+        target.photo_url = uploaded_url
+        target.photo_data = None
+        target.photo_version = None
+        if previous_url and extract_public_id(previous_url) != extract_public_id(uploaded_url):
+            return previous_url
+        return None
+    target.photo_data = raw
+    target.photo_url = None
+    target.photo_version = identifier()
+    return previous_url
+
+
+def apply_product_fields(product: Product, body: ProductInput | ProductUpdate) -> str | None:
     if body.category and body.category.casefold() == "all":
         raise HTTPException(422, 'Choose a category name other than "All".')
     fields = body.model_dump(
@@ -383,8 +426,8 @@ def apply_product_fields(product: Product, body: ProductInput | ProductUpdate) -
         dietary = [label for label in product.dietary if label != "Vegetarian"]
         product.dietary = dietary + (["Vegetarian"] if body.vegetarian else [])
     if "photo_base64" in body.model_fields_set:
-        product.photo_data = dish_photo(body.photo_base64) if body.photo_base64 else None
-        product.photo_version = identifier() if product.photo_data else None
+        return apply_entity_photo(product, body.photo_base64, scope="products")
+    return None
 
 
 def saved_dish(db: DB, shop_id: str, request_id: str | None) -> Product | None:
@@ -406,7 +449,7 @@ def create_product(body: ProductInput, shop_id: str, request: Request, db: DB):
     product = Product(
         id=body.request_id or identifier(), shop_id=shop.id, photo=shop.photo, dietary=[]
     )
-    apply_product_fields(product, body)
+    stale_url = apply_product_fields(product, body)
     db.add(product)
     try:
         db.commit()
@@ -416,32 +459,36 @@ def create_product(body: ProductInput, shop_id: str, request: Request, db: DB):
         if existing:
             return product_json(existing)
         raise
+    delete_photo(stale_url)
     return product_json(product)
 
 
 @admin.patch("/products/{product_id}")
 def update_product(body: ProductUpdate, product_id: str, request: Request, db: DB):
     product = editable_product(db, request, product_id)
-    apply_product_fields(product, body)
+    stale_url = apply_product_fields(product, body)
     db.commit()
+    delete_photo(stale_url)
     return product_json(product)
 
 
 @admin.delete("/products/{product_id}")
 def remove_product(product_id: str, request: Request, db: DB):
     product = editable_product(db, request, product_id)
+    stale_url = product.photo_url
     # Keep the dish identity so carts can display and remove existing lines.
     product.removed = True
     product.available = False
     product.photo_data = None
+    product.photo_url = None
     product.photo_version = None
     db.commit()
+    delete_photo(stale_url)
     return {"ok": True}
 
 
-def apply_shop_photo(shop: Shop, encoded: str | None) -> None:
-    shop.photo_data = dish_photo(encoded) if encoded else None
-    shop.photo_version = identifier() if shop.photo_data else None
+def apply_shop_photo(shop: Shop, encoded: str | None) -> str | None:
+    return apply_entity_photo(shop, encoded, scope="shops")
 
 
 def next_shop_id(db: DB, base_id: str) -> str:
@@ -536,9 +583,9 @@ def update_shop(body: ShopUpdate, shop_id: str, request: Request, db: DB):
         raise HTTPException(403, "Only Super Admin can change this setting.")
     for key, value in body.model_dump(exclude={"photo_base64"}, exclude_none=True).items():
         setattr(shop, key, value)
-    if "photo_base64" in body.model_fields_set:
-        apply_shop_photo(shop, body.photo_base64)
+    stale_url = apply_shop_photo(shop, body.photo_base64) if "photo_base64" in body.model_fields_set else None
     db.commit()
+    delete_photo(stale_url)
     return shop_json(shop)
 
 
@@ -548,16 +595,21 @@ def delete_shop(shop_id: str, request: Request, db: DB):
     shop = db.get(Shop, shop_id, with_for_update=True)
     if not shop or shop.removed:
         raise HTTPException(404, "Shop not found.")
+    stale_urls = [
+        shop.photo_url,
+        *db.scalars(select(Product.photo_url).where(Product.shop_id == shop.id, Product.photo_url.is_not(None))),
+    ]
     # Soft-remove the shop and its menu items so historical ShopOrders and customer carts remain valid.
     shop.removed = True
     shop.active = False
     shop.accepting = False
     shop.photo_data = None
+    shop.photo_url = None
     shop.photo_version = None
     db.execute(
         update(Product)
         .where(Product.shop_id == shop.id)
-        .values(removed=True, available=False, photo_data=None, photo_version=None)
+        .values(removed=True, available=False, photo_data=None, photo_url=None, photo_version=None)
     )
     db.execute(
         update(Offer)
@@ -573,6 +625,8 @@ def delete_shop(shop_id: str, request: Request, db: DB):
     )
     db.add(SecurityEvent(actor_id=user.id, action="shop_removed", resource_id=shop_id))
     db.commit()
+    for url in stale_urls:
+        delete_photo(url)
     return {"ok": True}
 
 
@@ -600,9 +654,9 @@ def update_shop_profile(body: ShopProfile, shop_id: str, request: Request, db: D
     shop = owned_shop(request, db, shop_id, lock=True)
     for key, value in body.model_dump(exclude={"photo_base64"}).items():
         setattr(shop, key, value)
-    if "photo_base64" in body.model_fields_set:
-        apply_shop_photo(shop, body.photo_base64)
+    stale_url = apply_shop_photo(shop, body.photo_base64) if "photo_base64" in body.model_fields_set else None
     db.commit()
+    delete_photo(stale_url)
     return shop_json(shop)
 
 
@@ -809,16 +863,23 @@ def create_craving(body: CravingInput, request: Request, db: DB):
     actor(db, request, SUPER)
     if body.name.casefold() == "all":
         raise HTTPException(422, 'Choose a dish name other than "All".')
-    photo_data = craving_photo(body.photo_base64) if body.photo_base64 else None
     row = Craving(
+        id=identifier(),
         name=body.name,
         min_price=body.min_price,
         sort_order=body.sort_order,
         photo=body.photo,
-        photo_data=photo_data,
-        photo_version=identifier() if photo_data else None,
         active=body.active,
     )
+    if body.photo_base64:
+        apply_entity_photo(
+            row,
+            body.photo_base64,
+            scope="cravings",
+            decoder=craving_photo,
+            ext="png",
+            content_type="image/png",
+        )
     db.add(row)
     db.commit()
     return craving_json(row)
@@ -838,10 +899,20 @@ def update_craving(body: CravingUpdate, craving_id: str, request: Request, db: D
             setattr(row, field, value)
     if "min_price" in body.model_fields_set:
         row.min_price = body.min_price
-    if "photo_base64" in body.model_fields_set:
-        row.photo_data = craving_photo(body.photo_base64) if body.photo_base64 else None
-        row.photo_version = identifier() if row.photo_data else None
+    stale_url = (
+        apply_entity_photo(
+            row,
+            body.photo_base64,
+            scope="cravings",
+            decoder=craving_photo,
+            ext="png",
+            content_type="image/png",
+        )
+        if "photo_base64" in body.model_fields_set
+        else None
+    )
     db.commit()
+    delete_photo(stale_url)
     return craving_json(row)
 
 
@@ -851,6 +922,8 @@ def delete_craving(craving_id: str, request: Request, db: DB):
     row = db.get(Craving, craving_id)
     if not row:
         raise HTTPException(404, "Item not found.")
+    stale_url = row.photo_url
     db.delete(row)
     db.commit()
+    delete_photo(stale_url)
     return {"ok": True}

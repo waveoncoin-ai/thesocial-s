@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Circle, Eye, EyeOff, History, KeyRound, LogOut, ShieldCheck } from "lucide-react";
 import { useId, useState } from "react";
-import { api, type SuperSecurityStatus } from "@/lib/api";
+import { api, ApiError, type SuperSecurityStatus } from "@/lib/api";
 import { toast } from "./liquid-glass/glass-toast";
 import { Pending, Problem } from "./shared";
 import { Button } from "./ui/button";
@@ -22,6 +22,14 @@ const eventLabels: Record<string, string> = {
   super_sessions_revoked: "Other sessions signed out",
   super_env_synced: "Credentials synced from server env",
 };
+
+const minPasswordLength = 8;
+
+function securityErrorMessage(error: Error) {
+  return error instanceof ApiError && error.status === 404
+    ? "The running backend does not have the Super Admin security endpoints. Restart it with the latest code."
+    : error.message;
+}
 
 function PasswordField({
   label,
@@ -86,8 +94,8 @@ function evaluatePassword(password: string, current: string, confirm: string, em
   const checks = [
     {
       id: "length",
-      label: "12–128 characters with no leading or trailing spaces",
-      met: password.length >= 12 && password.length <= 128 && trimmed.length > 0 && password === trimmed && !hasControl,
+      label: `${minPasswordLength}–128 characters with no leading or trailing spaces`,
+      met: password.length >= minPasswordLength && password.length <= 128 && password === trimmed && !hasControl,
     },
     { id: "upper", label: "At least one uppercase letter (A–Z)", met: /[A-Z]/.test(password) },
     { id: "lower", label: "At least one lowercase letter (a–z)", met: /[a-z]/.test(password) },
@@ -220,7 +228,7 @@ export function SuperAdminSecurity({ email, requiredChange = false }: { email?: 
                 if (validationError) setValidationError("");
               }}
               autoComplete="new-password"
-              minLength={12}
+              minLength={minPasswordLength}
               disabled={updatePassword.isPending}
             />
             <div className="security-meter-wrap" aria-live="polite">
@@ -250,13 +258,13 @@ export function SuperAdminSecurity({ email, requiredChange = false }: { email?: 
                 if (validationError) setValidationError("");
               }}
               autoComplete="new-password"
-              minLength={12}
+              minLength={minPasswordLength}
               disabled={updatePassword.isPending}
             />
           </fieldset>
 
           {validationError && <Problem message={validationError} />}
-          {updatePassword.error && <Problem message={updatePassword.error.message} />}
+          {updatePassword.error && <Problem message={securityErrorMessage(updatePassword.error)} />}
           {updatePassword.isSuccess && (
             <p role="status" className="toast">
               Password updated cleanly. Your current session was refreshed and all other sessions were signed out.
@@ -276,7 +284,7 @@ export function SuperAdminSecurity({ email, requiredChange = false }: { email?: 
           {statusQuery.isPending ? (
             <Pending label="Loading security status…" />
           ) : statusQuery.error ? (
-            <Problem message={statusQuery.error.message} retry={() => statusQuery.refetch()} />
+            <Problem message={securityErrorMessage(statusQuery.error)} retry={() => statusQuery.refetch()} />
           ) : (
             <>
               <dl className="shop-settings-details">
@@ -312,7 +320,7 @@ export function SuperAdminSecurity({ email, requiredChange = false }: { email?: 
                       : "Rotate current session"}
                 </Button>
               </div>
-              {revokeOthers.error && <Problem message={revokeOthers.error.message} />}
+              {revokeOthers.error && <Problem message={securityErrorMessage(revokeOthers.error)} />}
 
               <div className="stack">
                 <h3 className="security-activity-heading"><History size={15} aria-hidden="true" /> Recent security activity</h3>

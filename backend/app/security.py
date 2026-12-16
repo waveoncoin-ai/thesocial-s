@@ -67,8 +67,8 @@ def validate_super_password(password: str, *, email: str | None = None, current:
         raise HTTPException(422, "Remove control characters from your password.")
     if not password.strip() or password != password.strip():
         raise HTTPException(422, "Do not start or end your password with spaces.")
-    if not 12 <= len(password) <= 128:
-        raise HTTPException(422, "Use a password with 12 to 128 characters.")
+    if not 8 <= len(password) <= 128:
+        raise HTTPException(422, "Use a password with 8 to 128 characters.")
     if current is not None and (hmac.compare_digest(current.encode(), password.encode()) or current.casefold() == password.casefold()):
         raise HTTPException(422, "Choose a different password from your current password.")
     if not (

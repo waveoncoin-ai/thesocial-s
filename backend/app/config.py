@@ -1,7 +1,7 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from dotenv import load_dotenv
 
@@ -12,6 +12,20 @@ load_dotenv(BACKEND_DIRECTORY / ".env")
 
 def enabled(name: str) -> bool:
     return os.getenv(name, "").casefold() in {"1", "true", "yes"}
+
+
+def cloudinary_credentials() -> tuple[str, str, str]:
+    cloud_name = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
+    api_key = os.getenv("CLOUDINARY_API_KEY", "").strip()
+    api_secret = os.getenv("CLOUDINARY_API_SECRET", "").strip()
+    raw_url = os.getenv("CLOUDINARY_URL", "").strip()
+    if raw_url and not (cloud_name and api_key and api_secret):
+        parsed = urlsplit(raw_url)
+        if parsed.scheme == "cloudinary":
+            cloud_name = cloud_name or (parsed.hostname or "").strip()
+            api_key = api_key or unquote(parsed.username or "").strip()
+            api_secret = api_secret or unquote(parsed.password or "").strip()
+    return cloud_name, api_key, api_secret
 
 
 @dataclass(frozen=True)
@@ -35,6 +49,12 @@ class Settings:
     smtp_user: str = os.getenv("SMTP_USER", "").strip()
     smtp_password: str = os.getenv("SMTP_PASSWORD", "").strip()
     otp_from_email: str = os.getenv("OTP_FROM_EMAIL", "").strip()
+    cloudinary_cloud_name: str = cloudinary_credentials()[0]
+    cloudinary_api_key: str = cloudinary_credentials()[1]
+    cloudinary_api_secret: str = cloudinary_credentials()[2]
+    cloudinary_folder: str = (
+        os.getenv("CLOUDINARY_FOLDER", "the-socials").strip().strip("/") or "the-socials"
+    )
 
     def validate(self) -> None:
         if len(self.secret) < 32:
@@ -49,6 +69,11 @@ class Settings:
             raise RuntimeError("Set BREVO_API_KEY (or RESEND_API_KEY) to a valid sending key")
         if has_smtp and not 1 <= self.smtp_port <= 65535:
             raise RuntimeError("Set SMTP_PORT to a valid port number")
+        cloud_parts = (self.cloudinary_cloud_name, self.cloudinary_api_key, self.cloudinary_api_secret)
+        if any(cloud_parts) and not all(cloud_parts):
+            raise RuntimeError(
+                "Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET together"
+            )
         https_origins = (urlsplit(origin) for origin in self.allowed_origins)
         if not any(origin.scheme == "https" and origin.hostname for origin in https_origins):
             raise RuntimeError("Include the HTTPS storefront origin in ALLOWED_ORIGINS")

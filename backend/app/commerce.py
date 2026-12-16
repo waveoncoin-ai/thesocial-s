@@ -23,13 +23,21 @@ def order_status(status: str) -> str:
     return "accepted" if status == "preparing" else status
 
 
+def resolved_photo_url(row: Shop | Product | Craving, resource: str) -> str | None:
+    if row.photo_url:
+        return row.photo_url
+    if row.photo_version:
+        return f"/api/v1/{resource}/{row.id}/photo/{row.photo_version}"
+    return None
+
+
 def shop_json(shop: Shop) -> dict:
     return {
         "id": shop.id,
         "name": shop.name,
         "cuisine": shop.cuisine,
         "photo": shop.photo,
-        "photo_url": f"/api/v1/shops/{shop.id}/photo/{shop.photo_version}" if shop.photo_version else None,
+        "photo_url": resolved_photo_url(shop, "shops"),
         "description": shop.description,
         "stall": shop.stall,
         "active": shop.active,
@@ -47,11 +55,7 @@ def product_json(product: Product) -> dict:
         "category": product.category,
         "price": product.price,
         "photo": product.photo,
-        "photo_url": (
-            f"/api/v1/products/{product.id}/photo/{product.photo_version}"
-            if product.photo_version
-            else None
-        ),
+        "photo_url": resolved_photo_url(product, "products"),
         "dietary": product.dietary,
         "options": product.options,
         "available": product.available,
@@ -76,11 +80,7 @@ def craving_json(craving: Craving) -> dict:
         "min_price": craving.min_price,
         "sort_order": craving.sort_order,
         "photo": craving.photo,
-        "photo_url": (
-            f"/api/v1/cravings/{craving.id}/photo/{craving.photo_version}"
-            if craving.photo_version
-            else None
-        ),
+        "photo_url": resolved_photo_url(craving, "cravings"),
         "active": craving.active,
     }
 
@@ -209,11 +209,7 @@ def quote(db: Session, cart: Cart | None, *, shop_id: str | None = None) -> dict
             "unit_price": unit_price,
             "total": unit_price * item["quantity"],
             "available": available,
-            "photo_url": (
-                f"/api/v1/products/{product.id}/photo/{product.photo_version}"
-                if product.photo_version
-                else None
-            ),
+            "photo_url": resolved_photo_url(product, "products"),
         }
         group["subtotal"] += line["total"]
         group["items"].append(line)
