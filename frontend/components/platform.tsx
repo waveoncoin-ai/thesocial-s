@@ -1,16 +1,16 @@
 "use client";
 
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { Store } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { usePwaInstall } from "@/lib/pwa";
 import { themeWallpaper } from "@/lib/festival-wallpapers";
 import { isStaffRole, roleHomePath, type StaffRole } from "@/lib/staff-routes";
 import { storefrontNavigation } from "@/lib/storefront-navigation";
-import { fetchDirectory, useCart, useStorefront, useUser } from "@/lib/queries";
+import { useCart, useStorefront, useUser } from "@/lib/queries";
 import { AccountMenu } from "./account-menu";
 import { AccountSettings } from "./account";
 import { Admin } from "./admin";
@@ -72,8 +72,6 @@ function SearchParamsRoute({
 
 function Workspace({ staffRole }: { staffRole?: StaffRole }) {
   const path = usePathname();
-  const router = useRouter();
-  const queryClient = useQueryClient();
   const store = useStorefront();
   const cart = useCart();
   const user = useUser();
@@ -87,23 +85,6 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
       navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => { /* Ordering remains available online. */ });
     }
   }, []);
-  useEffect(() => {
-    if (!store.data || hideCustomerNav) return;
-    void queryClient.prefetchQuery({
-      queryKey: ["directory"],
-      queryFn: () => fetchDirectory(queryClient),
-      staleTime: 60_000,
-    });
-    const timer = window.setTimeout(() => {
-      for (const target of ["/shops", "/cart", "/orders", "/offers", "/account"]) {
-        router.prefetch(target);
-      }
-      for (const shop of store.data.shops) {
-        router.prefetch(`/shops/${shop.id}`);
-      }
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [store.data, hideCustomerNav, queryClient, router]);
   const branding = store.data?.branding;
   const hasCartRail = !hideCustomerNav && cart.data?.groups.some(group => path === `/shops/${group.shop.id}`);
   const isFocused = path === "/checkout" || path === "/login" || hideCustomerNav;
@@ -196,6 +177,15 @@ function BottomGlassNav({
               render={
                 <Link
                   href={href}
+                  prefetch={false}
+                  onNavigate={event => {
+                    // Workspace renders these sections from the URL and already holds their query cache.
+                    event.preventDefault();
+                    if (window.location.pathname + window.location.search !== href) {
+                      window.history.pushState(null, "", href);
+                    }
+                    window.scrollTo(0, 0);
+                  }}
                   aria-current={active ? "page" : undefined}
                   className={`bottom-glass-item ${active ? "is-active" : ""}`}
                 >

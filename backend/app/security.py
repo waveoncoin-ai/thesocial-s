@@ -153,7 +153,7 @@ def sign_in(db: Session, request: Request, response: Response, user: User) -> No
     cookie(response, SESSION, raw, lifetime)
 
 
-def limit(db: Session, key: str, attempts: int, minutes: int) -> None:
+def limit(db: Session, key: str, attempts: int, minutes: int, *, commit: bool = True) -> None:
     key = digest(key)
     now = utcnow()
     expires = now + timedelta(minutes=minutes)
@@ -173,4 +173,5 @@ def limit(db: Session, key: str, attempts: int, minutes: int) -> None:
     )
     if db.scalar(reservation) is None:
         raise HTTPException(429, "Too many attempts. Try again later.")
-    db.commit()
+    if commit:
+        db.commit()

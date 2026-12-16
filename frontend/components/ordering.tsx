@@ -2,7 +2,7 @@
 
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
+import { ArrowRight, CheckCircle2, LoaderCircle, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
@@ -36,7 +36,7 @@ export function CartScreen({ shopId }: { shopId?: string }) {
     queries: groups.map(group => ({
       queryKey: ["shop", group.shop.id],
       queryFn: () => api<Menu>(`/shops/${encodeURIComponent(group.shop.id)}`),
-      enabled: groups.length > 0,
+      enabled: group.items.some(line => line.photo_url === undefined),
     })),
   });
   if (cart.isPending) return <Pending label="Loading your cart…" />;
@@ -57,6 +57,7 @@ export function CartScreen({ shopId }: { shopId?: string }) {
               </div>
               {group.items.map(line => {
                 const productPhoto = line.photo_url ?? shopMenu?.products.find(p => p.id === line.product_id)?.photo_url;
+                const updating = update.isPending && update.variables?.id === line.id;
                 return (
                   <div className="cart-line" key={line.id}>
                     <div className="cart-item-left">
@@ -81,7 +82,9 @@ export function CartScreen({ shopId }: { shopId?: string }) {
                           aria-label={line.quantity === 1 ? `Remove ${line.name}` : `Decrease ${line.name} quantity`}>
                           <Minus size={15} />
                         </button>
-                        <span>{line.quantity}</span>
+                        <span role="status" aria-label={updating ? "Updating quantity" : undefined}>
+                          {updating ? <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden="true" /> : line.quantity}
+                        </span>
                         <button type="button" disabled={update.isPending || !line.available || line.quantity >= 20}
                           onClick={() => update.mutate({ id: line.id, quantity: line.quantity + 1 })} aria-label={`Increase ${line.name} quantity`}><Plus size={15} /></button>
                       </div>
@@ -110,7 +113,6 @@ function normalizeTypedPhone(raw: string): string {
 }
 
 export function CustomerLogin({ destination }: { destination: string }) {
-  const router = useRouter();
   const client = useQueryClient();
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
@@ -166,14 +168,21 @@ export function CustomerLogin({ destination }: { destination: string }) {
     onSuccess: user => {
       persistProfile();
       client.setQueryData(["user"], user);
-      router.replace(destination);
+      window.history.replaceState(null, "", destination);
+      window.scrollTo(0, 0);
     },
   });
+  const submitting = send.isPending || verify.isPending;
   return <section className="auth-panel surface">
     <span className="empty-icon"><Mail size={26} /></span>
     <h1>{sent ? "Enter the code" : "Sign in to order"}</h1>
     <p>{sent ? `Enter the six-digit code sent to ${identity.email}${formatIndianPhone(identity.phone) ? ` (${formatIndianPhone(identity.phone)})` : ""}.` : "Enter your name, +91 mobile number, and email to verify and track your orders."}</p>
-    <form className="stack glass-auth-form" onSubmit={(event: FormEvent) => { event.preventDefault(); if (sent) verify.mutate(); else send.mutate(); }}>
+    <form className="stack glass-auth-form" onSubmit={(event: FormEvent) => {
+      event.preventDefault();
+      if (submitting) return;
+      if (sent) verify.mutate();
+      else send.mutate();
+    }}>
       {sent ? (
         <Field name="code" className="glass-field relative">
           <FieldLabel className="glass-field-label">Verification code</FieldLabel>
@@ -182,6 +191,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
             required
             inputMode="numeric"
             autoComplete="one-time-code"
+            disabled={submitting}
             maxLength={6}
             pattern="[0-9]{6}"
             placeholder="Six-digit code"
@@ -203,6 +213,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
               size="lg"
               type="text"
               autoComplete="name"
+              disabled={submitting}
               maxLength={100}
               required
               placeholder="Your full name"
@@ -223,6 +234,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
               type="tel"
               inputMode="numeric"
               autoComplete="tel-national"
+              disabled={submitting}
               maxLength={10}
               pattern="[0-9]{10}"
               required
@@ -245,6 +257,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
               type="email"
               inputMode="email"
               autoComplete="email"
+              disabled={submitting}
               maxLength={180}
               required
               start={<Mail size={17} aria-hidden="true" />}
@@ -268,15 +281,21 @@ export function CustomerLogin({ destination }: { destination: string }) {
       >
         <PaletteGlassButton
           type="submit"
+          lightweight
           className="glass-auth-submit wide"
-          disabled={send.isPending || verify.isPending}
+          disabled={submitting}
+          aria-busy={submitting}
         >
-          {sent ? "Verify and continue" : "Send verification code"}
+          {sent
+            ? (verify.isPending ? "Verifying…" : "Verify and continue")
+            : (send.isPending ? "Sending code…" : "Send verification code")}
         </PaletteGlassButton>
       </div>
       {sent && <div className="secondary-actions">
-        <Button type="button" variant="ghost" onClick={() => { setSent(false); setCode(""); verify.reset(); send.reset(); }}>Change email</Button>
-        <Button type="button" variant="ghost" onClick={() => send.mutate()} disabled={send.isPending}>Resend code</Button>
+        <Button type="button" variant="ghost" onClick={() => { setSent(false); setCode(""); verify.reset(); send.reset(); }} disabled={submitting}>Change email</Button>
+        <Button type="button" variant="ghost" onClick={() => send.mutate()} disabled={submitting}>
+          {send.isPending ? "Sending code…" : "Resend code"}
+        </Button>
       </div>}
     </form>
   </section>;

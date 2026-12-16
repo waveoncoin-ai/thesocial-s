@@ -23,6 +23,7 @@ export type LiquidRefractionOptions = {
 
 function isRefractionSupported(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false
+  if (window.matchMedia('(hover: none), (prefers-reduced-motion: reduce)').matches) return false
   const ua = navigator.userAgent
   const isSafari = /Safari/.test(ua) && !/Chrome|Chromium|Edg/.test(ua)
   const isFirefox = /Firefox/.test(ua)

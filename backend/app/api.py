@@ -417,8 +417,12 @@ def require_deliverable_email(email: str) -> None:
 @api.post("/auth/email-code")
 def request_email_code(body: EmailInput, request: Request, db: DB):
     require_deliverable_email(body.email)
-    limit(db, f"email-code-ip:{request.client.host}", 60, 15)
-    limit(db, f"email-code-address:{body.email}", 5, 15)
+    limit(db, f"email-code-ip:{request.client.host}", 60, 15, commit=False)
+    try:
+        limit(db, f"email-code-address:{body.email}", 5, 15)
+    except HTTPException:
+        db.commit()  # Count the IP attempt even if the address budget is exhausted.
+        raise
     now = utcnow()
     email_key = digest(f"email-code-address:{body.email}")
     code = f"{secrets.randbelow(1_000_000):06}"

@@ -85,6 +85,13 @@ def test_customer_phone_with_prefix_passes_to_shop_and_super_admin(monkeypatch):
             assert matching["customer_name"] == "Harsh Rao"
             assert matching["customer_phone"] == "+919876543210"
 
-        accepted = vendor.patch(f"{API}/admin/orders/{ticket_id}", json={"status": "accepted"}).json()
+        order_path = f"{API}/admin/orders/{ticket_id}"
+        assert vendor.patch(order_path, json={"status": "accepted"}).status_code == 409
+        assert vendor.post(
+            f"{order_path}/confirm-upi", json={"bank_reference": "customerphone001"}
+        ).status_code == 200
+        response = vendor.patch(order_path, json={"status": "accepted"})
+        assert response.status_code == 200
+        accepted = response.json()
         assert accepted["customer_name"] == "Harsh Rao"
         assert accepted["customer_phone"] == "+919876543210"

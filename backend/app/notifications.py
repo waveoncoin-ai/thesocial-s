@@ -6,14 +6,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from .config import VENDOR_ADMIN_PATH
 from .db import SessionLocal, database
-from .models import Order, OrderNotification, PushDelivery, PushSubscription, PushTest, ShopOrder, User, identifier, utcnow
+from .models import (
+    Order, OrderNotification, PushDelivery, PushSubscription, PushTest, ShopOrder, User,
+    UserSession, identifier, utcnow,
+)
 from .security import SESSION, actor, digest, limit, session_digest
 from .upi import payment_pending
 from .web_push import enqueue_push, public_key, push_origin, receiver_keys
@@ -124,9 +127,26 @@ def _version(request: Request):
         return None
     token_hash = session_digest(token)
     with SessionLocal() as db:
-        user = db.scalar(
-            select(User)
+        notice_scope = and_(
+            OrderNotification.recipient_id == User.id,
+            or_(
+                and_(
+                    User.role == "shop_admin",
+                    OrderNotification.shop_id == User.shop_id,
+                    OrderNotification.kind == "new_order",
+                ),
+                and_(User.role == "customer", OrderNotification.kind != "new_order"),
+            ),
+        )
+        return db.execute(
+            select(
+                func.count(OrderNotification.id),
+                func.max(OrderNotification.id),
+                func.count(OrderNotification.id).filter(OrderNotification.read_at.is_(None)),
+            )
+            .select_from(User)
             .join(UserSession, UserSession.user_id == User.id)
+            .outerjoin(OrderNotification, notice_scope)
             .where(
                 UserSession.token == token_hash,
                 UserSession.expires > utcnow(),
@@ -134,13 +154,8 @@ def _version(request: Request):
                 User.password_change_required.is_(False),
                 User.role.in_(RECIPIENTS),
             )
-        )
-        if not user:
-            return None
-        scope = _scope(user)
-        return db.execute(select(func.count(OrderNotification.id), func.max(OrderNotification.id),
-                                 func.count(OrderNotification.id).filter(OrderNotification.read_at.is_(None)))
-                          .where(scope)).one()
+            .group_by(User.id)
+        ).one_or_none()
 
 
 @router.get("/stream")

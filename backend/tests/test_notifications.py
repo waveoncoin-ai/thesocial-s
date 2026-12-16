@@ -3,6 +3,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi import Request
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
@@ -10,6 +11,8 @@ from app import web_push
 from app.db import SessionLocal
 from app.main import app
 from app.models import OrderNotification, PushDelivery, PushSubscription, PushTest, utcnow
+from app.notifications import _version
+from app.security import SESSION
 
 P = "/api/v1"
 INBOX = f"{P}/notifications"
@@ -52,6 +55,7 @@ def place_order(customer):
 def test_vendor_and_customer_get_only_their_order_notifications(customer):
     with TestClient(app, base_url="https://testserver") as vendor, TestClient(app, base_url="https://testserver") as other:
         assert other.get(INBOX).status_code == 401
+        assert other.get(f"{INBOX}/stream").status_code == 401
         shop_login(vendor, "ember-pizza")
         shop_login(other, "chaat-club")
         order = place_order(customer)
@@ -60,6 +64,12 @@ def test_vendor_and_customer_get_only_their_order_notifications(customer):
         notice, = alerts["notifications"]
         assert notice["kind"] == "new_order"
         assert notice["href"] == "/vendor-admin"
+        requests = [
+            Request({"type": "http", "headers": [(b"cookie", f"{SESSION}={client.cookies[SESSION]}".encode())]})
+            for client in (vendor, other, customer)
+        ]
+        versions = [_version(request) for request in requests]
+        assert versions == [(1, notice["id"], 1), (0, None, 0), (0, None, 0)]
         with SessionLocal() as db:
             db.get(OrderNotification, notice["id"]).href = "/admin"
             db.commit()
