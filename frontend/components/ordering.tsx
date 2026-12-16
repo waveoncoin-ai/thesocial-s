@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, cartRequest, formatIndianPhone, indianDigits, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
 import { useCart, useUser } from "@/lib/queries";
+import { useCartClient } from "./cart-provider";
 import { GlassInput, GlassInputError } from "./liquid-glass/glass-input";
 import { followGlass } from "./liquid-glass/glass-layer";
 import { Empty, FoodPhoto, PageTitle, Pending, Problem } from "./shared";
@@ -25,13 +26,13 @@ function PriceBreakdown({ cart }: { cart: CartGroup }) {
 
 export function CartScreen({ shopId }: { shopId?: string }) {
   const cart = useCart();
-  const cache = useQueryClient();
+  const cache = useCartClient();
   const update = useMutation({
     scope: { id: "cart" },
     mutationFn: ({ id, quantity }: { id: string; quantity: number }) => cartRequest(`/cart/items/${id}`, "PATCH", { quantity }),
     onSuccess: (value) => cache.setQueryData(["cart"], value),
-  });
-  const groups = cart.data?.groups.filter(group => !shopId || group.shop.id === shopId) ?? [];
+  }, cache);
+  const groups = cart.preview?.groups.filter(group => !shopId || group.shop.id === shopId) ?? [];
   const menus = useQueries({
     queries: groups.map(group => ({
       queryKey: ["shop", group.shop.id],
@@ -39,8 +40,8 @@ export function CartScreen({ shopId }: { shopId?: string }) {
       enabled: group.items.some(line => line.photo_url === undefined),
     })),
   });
-  if (cart.isPending) return <Pending label="Loading your cart…" />;
-  if (cart.error) return <Problem message={cart.error.message} retry={() => cart.refetch()} />;
+  if (cart.isPending && !cart.preview) return <Pending label="Loading your cart…" />;
+  if (cart.error && !cart.isAdding) return <Problem message={cart.error.message} retry={() => cart.refetch()} />;
   const selected = shopId ? groups[0] : undefined;
   return <>
     <PageTitle title={selected ? `${selected.shop.name} cart` : "Your shop carts"} back={shopId ? "/cart" : undefined} />
@@ -78,14 +79,14 @@ export function CartScreen({ shopId }: { shopId?: string }) {
                     </div>
                     <div className="cart-item-right">
                       <div className="stepper" aria-label={`Quantity for ${line.name}`}>
-                        <button type="button" onClick={() => update.mutate({ id: line.id, quantity: line.quantity - 1 })} disabled={update.isPending}
+                        <button type="button" onClick={() => update.mutate({ id: line.id, quantity: line.quantity - 1 })} disabled={group.saving || update.isPending}
                           aria-label={line.quantity === 1 ? `Remove ${line.name}` : `Decrease ${line.name} quantity`}>
                           <Minus size={15} />
                         </button>
                         <span role="status" aria-label={updating ? "Updating quantity" : undefined}>
                           {updating ? <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden="true" /> : line.quantity}
                         </span>
-                        <button type="button" disabled={update.isPending || !line.available || line.quantity >= 20}
+                        <button type="button" disabled={group.saving || update.isPending || !line.available || line.quantity >= 20}
                           onClick={() => update.mutate({ id: line.id, quantity: line.quantity + 1 })} aria-label={`Increase ${line.name} quantity`}><Plus size={15} /></button>
                       </div>
                     </div>
@@ -93,10 +94,12 @@ export function CartScreen({ shopId }: { shopId?: string }) {
                 );
               })}
               <div className="cart-shop-checkout">
-                <PriceBreakdown cart={group} />
-                {group.ready ? <PaletteGlassButton asChild className="wide" icon={<ArrowRight size={18} aria-hidden="true" />}>
-                  <Link href={`/checkout?shop=${encodeURIComponent(group.shop.id)}`}>{`Checkout ${group.shop.name}`}</Link>
-                </PaletteGlassButton> : <p className="unavailable">Remove unavailable items in this cart to check out.</p>}
+                {group.saving ? <p className="subtle" role="status">Saving your cart…</p> : <>
+                  <PriceBreakdown cart={group} />
+                  {group.ready ? <PaletteGlassButton asChild className="wide" icon={<ArrowRight size={18} aria-hidden="true" />}>
+                    <Link href={`/checkout?shop=${encodeURIComponent(group.shop.id)}`}>{`Checkout ${group.shop.name}`}</Link>
+                  </PaletteGlassButton> : <p className="unavailable">Remove unavailable items in this cart to check out.</p>}
+                </>}
               </div>
             </section>
           );
@@ -314,20 +317,23 @@ function checkoutKey(cart: CartGroup) {
 export function Checkout({ shopId }: { shopId?: string }) {
   const router = useRouter();
   const client = useQueryClient();
+  const cartClient = useCartClient();
   const cart = useCart();
   const user = useUser();
   const pay = useMutation({
+    scope: { id: "cart" },
     mutationFn: (value: CartGroup) => api<Order>(`/checkout/shops/${encodeURIComponent(value.shop.id)}`, "POST", {
       key: checkoutKey(value), expected_total: value.total, method: "upi",
     }),
     onError: () => { void cart.refetch(); },
     onSuccess: order => {
       client.setQueryData(["order", order.id], order);
-      void client.invalidateQueries({ queryKey: ["cart"] });
+      void cartClient.invalidateQueries({ queryKey: ["cart"] });
       void client.invalidateQueries({ queryKey: ["orders"] });
       router.replace(`/checkout?pay=${order.id}`);
     },
-  });
+  }, cartClient);
+  if (cart.isAdding) return <Pending label="Saving your cart…" />;
   if (cart.isPending || user.isPending) return <Pending />;
   if (cart.error || user.error) return <Problem message={(cart.error || user.error)?.message ?? ""} retry={() => { void cart.refetch(); void user.refetch(); }} />;
   if (pay.isSuccess) return <Pending label="Opening your order…" />;

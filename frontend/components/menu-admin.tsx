@@ -5,6 +5,7 @@ import { ArrowLeft, Camera, Pencil, Plus, Trash2, Utensils } from "lucide-react"
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, api, rupees, type Dashboard, type Product, type Shop } from "@/lib/api";
 import { photoFormats, usePhotoDraft } from "@/lib/photo-draft";
+import { useCartClient } from "./cart-provider";
 import { DishPhoto, EditorSheet, Empty, Problem } from "./shared";
 import { Button } from "./ui/button";
 
@@ -33,6 +34,7 @@ export function MenuAdmin({ dashboard, initialShopId, onBack }: { dashboard: Das
 
 function DishList({ shop, dishes }: { shop: Shop; dishes: Product[] }) {
   const cache = useQueryClient();
+  const cartClient = useCartClient();
   const [action, setAction] = useState<DishAction | null>(null);
   const [notice, setNotice] = useState("");
   const categories = [...new Set(dishes.map(dish => dish.category))].sort();
@@ -44,7 +46,7 @@ function DishList({ shop, dishes }: { shop: Shop; dishes: Product[] }) {
       cache.invalidateQueries({ queryKey: ["directory"] }),
       cache.invalidateQueries({ queryKey: ["shop", shop.id] }),
       cache.invalidateQueries({ queryKey: ["search"] }),
-      cache.invalidateQueries({ queryKey: ["cart"] }),
+      cartClient.invalidateQueries({ queryKey: ["cart"] }),
     ]);
     setNotice(message);
   }

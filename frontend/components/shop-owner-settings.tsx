@@ -5,6 +5,7 @@ import { ChevronDown, CreditCard, Image, KeyRound, Pencil, Plus, Tag, Trash2, Ut
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { api, legacyPrepFields, rupees, type AdminShop, type Shop, type ShopOffer } from "@/lib/api";
 import { photoFormats, usePhotoDraft } from "@/lib/photo-draft";
+import { useCartClient } from "./cart-provider";
 import { EditorSheet, FoodPhoto, Problem } from "./shared";
 import { Button } from "./ui/button";
 
@@ -15,6 +16,7 @@ export function ShopOwnerSettings({ shop, offers, openMenu, canChangePassword }:
   shop: AdminShop; offers: ShopOffer[]; openMenu: () => void; canChangePassword: boolean;
 }) {
   const client = useQueryClient();
+  const cartClient = useCartClient();
   async function refresh() {
     await Promise.all([
       client.invalidateQueries({ queryKey: ["dashboard"] }),
@@ -22,7 +24,7 @@ export function ShopOwnerSettings({ shop, offers, openMenu, canChangePassword }:
       client.invalidateQueries({ queryKey: ["directory"] }),
       client.invalidateQueries({ queryKey: ["shop", shop.id] }),
       client.invalidateQueries({ queryKey: ["search"] }),
-      client.invalidateQueries({ queryKey: ["cart"] }),
+      cartClient.invalidateQueries({ queryKey: ["cart"] }),
     ]);
   }
   return <>

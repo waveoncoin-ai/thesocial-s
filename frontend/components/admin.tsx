@@ -11,6 +11,7 @@ import { useUser } from "@/lib/queries";
 import type { StaffRole } from "@/lib/staff-routes";
 import { AdminAnalytics } from "./admin-analytics";
 import { Appearance } from "./appearance";
+import { useCartClient } from "./cart-provider";
 import { OrderQueue } from "./admin-orders";
 import { CravingCardView } from "./catalog";
 import { toast } from "./liquid-glass/glass-toast";
@@ -279,6 +280,7 @@ function ShopAdmin({ dashboard, superAdmin, isOwner, openMenu }: {
   dashboard: Dashboard; superAdmin: boolean; isOwner: boolean; openMenu: (shopId?: string) => void;
 }) {
   const client = useQueryClient();
+  const cartClient = useCartClient();
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingShop, setDeletingShop] = useState<Shop | null>(null);
@@ -291,7 +293,7 @@ function ShopAdmin({ dashboard, superAdmin, isOwner, openMenu }: {
       client.invalidateQueries({ queryKey: ["directory"] }),
       client.invalidateQueries({ queryKey: ["analytics"] }),
       client.invalidateQueries({ queryKey: ["search"] }),
-      client.invalidateQueries({ queryKey: ["cart"] }),
+      cartClient.invalidateQueries({ queryKey: ["cart"] }),
       ...(shopId ? [client.invalidateQueries({ queryKey: ["shop", shopId] })] : []),
     ]);
   }

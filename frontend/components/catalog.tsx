@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, rupees, type Craving, type Menu, type Offer, type Product, type Search, type Shop, type Storefront } from "@/lib/api";
 import { useAddItem, useCart, useDirectory, useShopMenu } from "@/lib/queries";
+import { navigateStorefront } from "@/lib/storefront-navigation";
 import { GlassSearch, type GlassSearchLayer } from "./liquid-glass/glass-search";
 import { Empty, FoodPhoto, PageTitle, Pending, Problem, ShopPhoto } from "./shared";
 import { Button } from "./ui/button";
@@ -282,14 +283,14 @@ export function ShopDirectory({ data }: { data: Storefront }) {
   const [inspecting, setInspecting] = useState<{ product: Product; shop: Shop; showNote?: boolean } | null>(null);
   const [toast, setToast] = useState("");
 
-  async function addProduct(product: Product, options: string[] = [], note = "") {
+  async function addProduct(shop: Shop, product: Product, options: string[] = [], note = "") {
     setToast("");
+    setInspecting(current => current?.product.id === product.id ? null : current);
     try {
-      await add.mutateAsync({ product_id: product.id, options, note });
+      await add.mutateAsync({ shop, product, options, note });
       setToast(`${product.name} added to your cart.`);
-      setInspecting(null);
-    } catch (error) {
-      setToast((error as Error).message);
+    } catch {
+      // The mutation removes the pending item and displays the failure.
     }
   }
 
@@ -364,8 +365,8 @@ export function ShopDirectory({ data }: { data: Storefront }) {
                               size="sm"
                               className="kitchen-dish-add"
                               aria-label={`Add ${product.name}`}
-                              disabled={!shop.accepting || !product.available || add.isPending}
-                              onClick={() => product.options.length ? setInspecting({ product, shop }) : void addProduct(product)}
+                              disabled={!shop.accepting || !product.available}
+                              onClick={() => product.options.length ? setInspecting({ product, shop }) : void addProduct(shop, product)}
                             >
                               <Plus size={18} strokeWidth={2.7} aria-hidden="true" />
                             </PaletteGlassButton>
@@ -403,10 +404,9 @@ export function ShopDirectory({ data }: { data: Storefront }) {
         shopPhoto={inspecting.shop.photo}
         canOrder={inspecting.shop.accepting && inspecting.product.available}
         initialShowNote={inspecting.showNote}
-        pending={add.isPending}
+        pending={add.isPending && add.variables.product.id === inspecting.product.id}
         close={() => setInspecting(null)}
-        submit={addProduct}
-        error={add.error?.message}
+        submit={(product, options, note) => addProduct(inspecting.shop, product, options, note)}
       />
     )}
   </>;
@@ -481,7 +481,8 @@ export function ShopMenu({ id }: { id: string }) {
   if (menu.isPending) return <Pending label="Loading the menu…" />;
   if (menu.error) return <Problem message={menu.error.message} retry={() => menu.refetch()} />;
   const { shop, products, offers } = menu.data;
-  const shopCart = cart.data?.groups.find(group => group.shop.id === shop.id);
+  const shopCart = cart.preview?.groups.find(group => group.shop.id === shop.id);
+  const shopCartHref = `/cart?shop=${encodeURIComponent(shop.id)}`;
   const groups = [...new Set(products.map(product => product.category))];
   const filtered = products.filter(product =>
     (category === "All" || product.category === category)
@@ -489,12 +490,12 @@ export function ShopMenu({ id }: { id: string }) {
   const tables = ["Menu", "Offers", "About"];
   async function addProduct(product: Product, options: string[] = [], note = "") {
     setMessage("");
+    setInspecting(current => current?.product.id === product.id ? null : current);
     try {
-      await add.mutateAsync({ product_id: product.id, options, note });
+      await add.mutateAsync({ shop, product, options, note });
       setMessage(`${product.name} added to your cart.`);
-      setInspecting(null);
-    } catch (error) {
-      setMessage((error as Error).message);
+    } catch {
+      // The mutation removes the pending item and displays the failure.
     }
   }
   return <>
@@ -555,9 +556,9 @@ export function ShopMenu({ id }: { id: string }) {
                     type="button"
                     size="sm"
                     className="menu-card-add"
-                    disabled={!canAdd || add.isPending}
+                    disabled={!canAdd}
                     aria-label={`Add ${product.name}`}
-                    onClick={() => product.options.length ? setInspecting({ product }) : addProduct(product)}
+                    onClick={() => product.options.length ? setInspecting({ product }) : void addProduct(product)}
                   >
                     <Plus size={18} strokeWidth={2.7} aria-hidden="true" />
                   </PaletteGlassButton>
@@ -588,8 +589,8 @@ export function ShopMenu({ id }: { id: string }) {
       {!filtered.length && <Empty icon={<SearchIcon />} title="No dishes found" body="Try a different search or menu category." />}
     </>}
     {shopCart && <PaletteGlassButton asChild className="cart-float">
-      <Link href={`/cart?shop=${encodeURIComponent(shop.id)}`}>
-        <span>{shopCart.count} {shopCart.count === 1 ? "item" : "items"} · {rupees(shopCart.total)}</span>
+      <Link href={shopCartHref} prefetch={false} onNavigate={event => navigateStorefront(event, shopCartHref)}>
+        <span>{shopCart.count} {shopCart.count === 1 ? "item" : "items"} · {shopCart.saving ? "Saving…" : rupees(shopCart.total)}</span>
         <span>View cart <ArrowRight size={17} aria-hidden="true" /></span>
       </Link>
     </PaletteGlassButton>}
@@ -599,10 +600,9 @@ export function ShopMenu({ id }: { id: string }) {
         shopPhoto={shop.photo}
         canOrder={shop.accepting && inspecting.product.available}
         initialShowNote={inspecting.showNote}
-        pending={add.isPending}
+        pending={add.isPending && add.variables.product.id === inspecting.product.id}
         close={() => setInspecting(null)}
         submit={addProduct}
-        error={add.error?.message}
       />
     )}
   </>;
@@ -616,7 +616,6 @@ function FoodDetailSheet({
   pending,
   close,
   submit,
-  error,
 }: {
   product: Product;
   shopPhoto: string;
@@ -625,7 +624,6 @@ function FoodDetailSheet({
   pending: boolean;
   close: () => void;
   submit: (p: Product, options: string[], note: string) => Promise<void>;
-  error?: string;
 }) {
   const box = useRef<HTMLDialogElement>(null);
   const [checked, setChecked] = useState<string[]>([]);
@@ -677,7 +675,7 @@ function FoodDetailSheet({
               </div>
               <div className="food-sheet-cta">
                 <PaletteGlassButton type="submit" className="food-sheet-add" disabled={pending || !canOrder}>
-                  {canOrder ? "ADD" : "UNAVAILABLE"}
+                  {pending ? "Adding…" : canOrder ? "ADD" : "UNAVAILABLE"}
                 </PaletteGlassButton>
                 {product.options.length > 0 && <span className="food-sheet-custom">Customisable</span>}
               </div>
@@ -715,7 +713,6 @@ function FoodDetailSheet({
                 </button>
               )
             )}
-            {error && <Problem message={error} />}
           </form>
         </div>
       </div>

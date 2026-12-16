@@ -9,7 +9,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { usePwaInstall } from "@/lib/pwa";
 import { themeWallpaper } from "@/lib/festival-wallpapers";
 import { isStaffRole, roleHomePath, type StaffRole } from "@/lib/staff-routes";
-import { storefrontNavigation } from "@/lib/storefront-navigation";
+import { navigateStorefront, storefrontNavigation } from "@/lib/storefront-navigation";
 import { useCart, useStorefront, useUser } from "@/lib/queries";
 import { AccountMenu } from "./account-menu";
 import { AccountSettings } from "./account";
@@ -86,7 +86,7 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
     }
   }, []);
   const branding = store.data?.branding;
-  const hasCartRail = !hideCustomerNav && cart.data?.groups.some(group => path === `/shops/${group.shop.id}`);
+  const hasCartRail = !hideCustomerNav && cart.preview?.groups.some(group => path === `/shops/${group.shop.id}`);
   const isFocused = path === "/checkout" || path === "/login" || hideCustomerNav;
   const parts = path.split("/").filter(Boolean);
   let screen;
@@ -124,7 +124,7 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
     <main id="main" className={`main-wrap ${hasCartRail ? "with-cart-rail" : ""} ${isFocused ? "focused" : ""}`}>
       {screen}
     </main>
-    {!hideCustomerNav && !isFocused && <BottomGlassNav path={path} cartCount={cart.data?.count ?? 0} />}
+    {!hideCustomerNav && !isFocused && <BottomGlassNav path={path} cartCount={cart.preview?.count ?? 0} />}
     <GlassToaster title="Notifications" side="top" align="end" className="glass-toaster-root" />
   </div>;
 }
@@ -178,14 +178,7 @@ function BottomGlassNav({
                 <Link
                   href={href}
                   prefetch={false}
-                  onNavigate={event => {
-                    // Workspace renders these sections from the URL and already holds their query cache.
-                    event.preventDefault();
-                    if (window.location.pathname + window.location.search !== href) {
-                      window.history.pushState(null, "", href);
-                    }
-                    window.scrollTo(0, 0);
-                  }}
+                  onNavigate={event => navigateStorefront(event, href)}
                   aria-current={active ? "page" : undefined}
                   className={`bottom-glass-item ${active ? "is-active" : ""}`}
                 >

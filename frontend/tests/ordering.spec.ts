@@ -1,6 +1,118 @@
 import { expect, test } from "@playwright/test";
 import { readEmailCode } from "./test-mail";
 
+for (const path of ["/shops", "/shops/chaat-club"]) {
+  test(`adds instantly and reconciles queued taps from ${path}`, async ({ page }) => {
+    const endpoint = "**/api/v1/cart/items";
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    let requests = 0;
+    await page.route(endpoint, async route => {
+      if (++requests === 1) {
+        await first.promise;
+        await route.continue();
+      } else {
+        await second.promise;
+        await route.fulfill({ status: 409, json: { detail: "This item is currently unavailable." } });
+      }
+    });
+
+    try {
+      await page.goto(path);
+      const plus = page.getByRole("button", { name: "Add Dahi Papdi Chaat" });
+      const firstRequest = page.waitForRequest(endpoint);
+      await plus.tap();
+      await firstRequest;
+      await expect(page.locator(".cart-badge")).toHaveText("1");
+      await plus.tap();
+      await expect(page.locator(".cart-badge")).toHaveText("2");
+      expect(requests).toBe(1);
+
+      const cartLink = path === "/shops" ? page.locator('nav[aria-label="Main navigation"] a[href="/cart"]')
+        : page.getByRole("link", { name: /View cart/ });
+      await cartLink.tap();
+      await expect(page.getByText("Dahi Papdi Chaat", { exact: true })).toBeVisible();
+      await expect(page.locator(".stepper")).toContainText("2");
+      await expect(page.getByText("Saving your cart…")).toBeVisible();
+      await expect(page.getByRole("link", { name: "Checkout The Chaat Club" })).toHaveCount(0);
+
+      const nextRequest = page.waitForRequest(endpoint);
+      first.resolve();
+      await nextRequest;
+      await expect(page.locator(".cart-badge")).toHaveText("2");
+      await expect(page.locator(".stepper")).toContainText("2");
+
+      second.resolve();
+      await expect(page.locator(".cart-badge")).toHaveText("1");
+      await expect(page.locator(".stepper")).toContainText("1");
+      await expect(page.getByText("This item is currently unavailable.")).toBeVisible();
+      await expect(page.getByRole("link", { name: "Checkout The Chaat Club" })).toBeVisible();
+
+      await page.reload();
+      await expect(page.locator(".cart-badge")).toHaveText("1");
+    } finally {
+      first.resolve();
+      second.resolve();
+    }
+  });
+}
+
+test("keeps pending additions when navigating to another kitchen", async ({ page }) => {
+  const gate = Promise.withResolvers<void>();
+  const endpoint = "**/api/v1/cart/items";
+  await page.route(endpoint, async route => {
+    await gate.promise;
+    await route.continue();
+  });
+
+  try {
+    await page.goto("/shops");
+    const before = page.waitForRequest(endpoint);
+    await page.getByRole("button", { name: "Add Dahi Papdi Chaat" }).tap();
+    await before;
+    await page.getByRole("link", { name: "Ember & Crust", exact: true }).tap();
+    await expect(page.getByRole("heading", { name: "Ember & Crust", exact: true })).toBeVisible();
+    await expect(page.locator(".cart-badge")).toHaveText("1");
+    const confirmed = page.waitForResponse(response => response.url().endsWith("/cart/items") && response.ok());
+    gate.resolve();
+    await confirmed;
+    await expect(page.locator(".cart-badge")).toHaveText("1");
+  } finally {
+    gate.resolve();
+  }
+});
+
+test("closes the customization sheet and previews extras before saving", async ({ page }) => {
+  const gate = Promise.withResolvers<void>();
+  const endpoint = "**/api/v1/cart/items";
+  await page.route(endpoint, async route => {
+    await gate.promise;
+    await route.continue();
+  });
+
+  try {
+    await page.goto("/shops/ember-pizza");
+    await page.getByRole("button", { name: "Add Smoked Paneer Pizza" }).tap();
+    const dialog = page.getByRole("dialog", { name: "Smoked Paneer Pizza" });
+    await dialog.getByLabel("Make it large").check();
+    const requested = page.waitForRequest(endpoint);
+    await dialog.getByRole("button", { name: "ADD", exact: true }).tap();
+    await requested;
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator(".cart-badge")).toHaveText("1");
+    await page.getByRole("link", { name: /View cart/ }).tap();
+    await expect(page.getByText("Make it large", { exact: true })).toBeVisible();
+    await expect(page.getByText("Saving your cart…")).toBeVisible();
+    const confirmed = page.waitForResponse(response => response.url().endsWith("/cart/items") && response.ok());
+    gate.resolve();
+    await confirmed;
+    await expect(page.getByRole("link", { name: "Checkout Ember & Crust" })).toBeVisible();
+    await expect(page.getByText("Make it large", { exact: true })).toBeVisible();
+  } finally {
+    gate.resolve();
+  }
+});
+
 test("shows the centered storefront loader on open and refresh", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 780 });
   const storefront = "**/api/v1/storefront";
