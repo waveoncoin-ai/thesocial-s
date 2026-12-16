@@ -2,13 +2,14 @@
 
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
+import { ArrowRight, Banknote, CheckCircle2, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, formatIndianPhone, indianDigits, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
 import { useCart, useUpdateCartQuantity, useUser } from "@/lib/queries";
 import { useCartClient } from "./cart-provider";
+import { Checkbox } from "./liquid-glass/controls/Checkbox";
 import { GlassInput, GlassInputError } from "./liquid-glass/glass-input";
 import { followGlass } from "./liquid-glass/glass-layer";
 import { Empty, FoodPhoto, PageTitle, Pending, Problem } from "./shared";
@@ -296,8 +297,8 @@ export function CustomerLogin({ destination }: { destination: string }) {
   </section>;
 }
 
-function checkoutKey(cart: CartGroup) {
-  const storageKey = `tiffin-checkout-key:${cart.shop.id}:upi`;
+function checkoutKey(cart: CartGroup, method: "cash" | "upi") {
+  const storageKey = `tiffin-checkout-key:${cart.shop.id}:${method}`;
   const signature = [cart.total, ...cart.items.map(line => `${line.id}:${line.quantity}`)].join("|");
   const cached = sessionStorage.getItem(storageKey);
   if (cached?.startsWith(signature + "=")) return cached.slice(signature.length + 1);
@@ -312,17 +313,23 @@ export function Checkout({ shopId }: { shopId?: string }) {
   const cartClient = useCartClient();
   const cart = useCart();
   const user = useUser();
+  const [paymentMethod, setPaymentMethod] = useState<"cash" | "upi">("cash");
   const pay = useMutation({
     scope: { id: "cart" },
-    mutationFn: (value: CartGroup) => api<Order>(`/checkout/shops/${encodeURIComponent(value.shop.id)}`, "POST", {
-      key: checkoutKey(value), expected_total: value.total, method: "upi",
-    }),
+    mutationFn: ({ group: value, method }: { group: CartGroup; method: "cash" | "upi" }) =>
+      api<Order>(`/checkout/shops/${encodeURIComponent(value.shop.id)}`, "POST", {
+        key: checkoutKey(value, method), expected_total: value.total, method,
+      }),
     onError: () => { void cart.refetch(); },
-    onSuccess: order => {
+    onSuccess: (order, { method }) => {
       client.setQueryData(["order", order.id], order);
       void cartClient.invalidateQueries({ queryKey: ["cart"] });
       void client.invalidateQueries({ queryKey: ["orders"] });
-      router.replace(`/checkout?pay=${order.id}`);
+      if (method === "upi" && order.shops.some(shop => shop.payment_status === "pending")) {
+        router.replace(`/checkout?pay=${order.id}`);
+      } else {
+        router.replace(`/orders/${order.id}`);
+      }
     },
   }, cartClient);
   if (cart.isAdding || cart.isSyncing) return <Pending label="Saving your cart…" />;
@@ -336,7 +343,7 @@ export function Checkout({ shopId }: { shopId?: string }) {
     body="Open a shop cart to check out." href="/cart" action="View shop carts" />;
   const shopQuery = `?shop=${encodeURIComponent(group.shop.id)}`;
   if (user.data?.role !== "customer") return <CustomerLogin destination={`/checkout${shopQuery}`} />;
-  const missingUpi = group.total > 0 && !group.shop.upi_enabled;
+  const missingUpi = paymentMethod === "upi" && group.total > 0 && !group.shop.upi_enabled;
   const checkoutError = pay.error instanceof ApiError && pay.error.status === 404 && pay.error.message === "Not Found"
     ? "Shop checkout needs the latest server update. Please refresh after the server is updated."
     : pay.error?.message;
@@ -345,7 +352,7 @@ export function Checkout({ shopId }: { shopId?: string }) {
     <form className="stack" onSubmit={event => {
       event.preventDefault();
       if (pay.isPending || !group.ready || missingUpi) return;
-      pay.mutate(group);
+      pay.mutate({ group, method: paymentMethod });
     }}>
       <section className="surface details">
         {user.data.email ? <Mail size={22} /> : <Smartphone size={22} />}
@@ -354,17 +361,55 @@ export function Checkout({ shopId }: { shopId?: string }) {
           <p>{[formatIndianPhone(user.data.phone), user.data.email].filter(Boolean).join(" · ")}</p>
         </div>
       </section>
-      {group.total > 0 && <section className="surface checkout-payment">
-        <h2>Pay by UPI</h2>
-        <p>Pay this shop with a UPI app or by scanning its QR code.</p>
-      </section>}
+      {group.total > 0 && (
+        <section className="surface checkout-payment" role="radiogroup" aria-label="How are you paying?">
+          <h2>How are you paying?</h2>
+          <div
+            className={`payment-option ${paymentMethod === "cash" ? "selected" : ""}`}
+            onClick={() => setPaymentMethod("cash")}
+          >
+            <Checkbox
+              shape="circle"
+              size="lg"
+              theme="light"
+              checked={paymentMethod === "cash"}
+              onChange={() => setPaymentMethod("cash")}
+              label="Cash"
+              description="Pay at the counter"
+            />
+          </div>
+          <div
+            className={`payment-option ${paymentMethod === "upi" ? "selected" : ""}`}
+            onClick={() => setPaymentMethod("upi")}
+          >
+            <Checkbox
+              shape="circle"
+              size="lg"
+              theme="light"
+              checked={paymentMethod === "upi"}
+              onChange={() => setPaymentMethod("upi")}
+              label="UPI"
+              description={group.shop.upi_enabled ? "Pay with UPI app or scan QR" : "UPI unavailable for this kitchen — use Cash"}
+            />
+          </div>
+        </section>
+      )}
       <PriceBreakdown cart={group} />
       {!group.ready && <Problem message="Remove unavailable items in this cart to check out." />}
       {checkoutError && <Problem message={checkoutError} />}
-      {missingUpi && <Problem message={`UPI is not set up for ${group.shop.name}.`} />}
-      <PaletteGlassButton type="submit" className="wide" icon={<Smartphone size={19} aria-hidden="true" />} iconPosition="start"
-        disabled={pay.isPending || !group.ready || missingUpi}>
-        {pay.isPending ? "Preparing payment." : group.total > 0 ? "Place order and get UPI QR" : "Place order"}
+      {missingUpi && <Problem message={`UPI is not set up for ${group.shop.name}. Select Cash to place your order.`} />}
+      <PaletteGlassButton
+        type="submit"
+        className="wide"
+        icon={paymentMethod === "upi" && group.total > 0 ? <Smartphone size={19} aria-hidden="true" /> : <Banknote size={19} aria-hidden="true" />}
+        iconPosition="start"
+        disabled={pay.isPending || !group.ready || missingUpi}
+      >
+        {pay.isPending
+          ? paymentMethod === "upi" && group.total > 0 ? "Preparing payment…" : "Placing order…"
+          : group.total > 0
+            ? paymentMethod === "upi" ? "Place order and get UPI QR" : "Place order · Pay Cash"
+            : "Place order"}
       </PaletteGlassButton>
     </form>
   </>;

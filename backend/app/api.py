@@ -132,10 +132,11 @@ class OrderInput(BaseModel):
 
 class CheckoutInput(OrderInput):
     shop_id: str | None = Field(default=None, min_length=1, max_length=48)
+    method: Literal["upi", "cash"] = "upi"
 
 
 class ShopCheckoutInput(OrderInput):
-    method: Literal["upi"]
+    method: Literal["upi", "cash"] = "upi"
 
 
 def auth_json(user: User) -> dict:
@@ -687,7 +688,12 @@ def place_order(
     body: OrderInput, request: Request, response: Response, db: DB, *, shop_id: str | None
 ):
     user = actor(db, request, {"customer"})
-    key = digest(f"shop-checkout:upi:{shop_id}:{body.key}" if shop_id is not None else f"upi-checkout:{body.key}")
+    payment_method = getattr(body, "method", "upi")
+    key = digest(
+        f"shop-checkout:{payment_method}:{shop_id}:{body.key}"
+        if shop_id is not None
+        else f"{payment_method}-checkout:{body.key}"
+    )
     identity = (Order.user_id == user.id, Order.checkout_key == key)
     existing = db.scalar(select(Order).where(*identity))
     if existing:
@@ -708,7 +714,7 @@ def place_order(
     group = totals["groups"][0]
     shop = db.get(Shop, group["shop"]["id"])
     upi_id, upi_mcc = None, None
-    if group["total"] > 0:
+    if group["total"] > 0 and payment_method == "upi":
         if not shop.upi_id:
             raise HTTPException(409, f"UPI is not set up for {shop.name}.")
         upi_id, upi_mcc = shop.upi_id, shop.upi_mcc

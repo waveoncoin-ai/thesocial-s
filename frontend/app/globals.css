@@ -355,6 +355,9 @@ svg { flex-shrink:0; }
 .checkout-payment [role="checkbox"]:focus-visible { outline:none; }
 .checkout-payment label > span:first-child { color:#111827; font-size:14px; font-weight:700; }
 .checkout-payment label > span:nth-child(2) { color:#4b5563; font-size:12.5px; }
+.payment-option { padding:12px 14px; border-radius:16px; border:1px solid var(--border); background:var(--card); cursor:pointer; transition:background-color .15s ease,border-color .15s ease; }
+.payment-option.selected { border-color:#2e6f40; background:#e5ece6; }
+.payment-option.selected [role="checkbox"],.payment-option.selected label { pointer-events:none; }
 .choice-grid,.metrics,.colour-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
 .choice { display:flex; align-items:center; gap:5px; min-height:44px; padding:7px; background:var(--card); border:1px solid var(--border); border-radius:11px; font-size:13px; font-weight:720; }
 .choice input,.checkbox-row input { accent-color:var(--primary); }
