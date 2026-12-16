@@ -1,0 +1,467 @@
+"use client";
+
+import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, CheckCircle2, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { api, ApiError, cartRequest, formatIndianPhone, indianDigits, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
+import { useCart, useUser } from "@/lib/queries";
+import { GlassInput, GlassInputError } from "./liquid-glass/glass-input";
+import { followGlass } from "./liquid-glass/glass-layer";
+import { Empty, FoodPhoto, PageTitle, Pending, Problem } from "./shared";
+import { Button } from "./ui/button";
+import { PaletteGlassButton } from "./ui/palette-glass-button";
+import { UpiPayment } from "./upi-payment";
+
+function PriceBreakdown({ cart }: { cart: CartGroup }) {
+  return <dl className="totals">
+    <div><dt>Items subtotal ({cart.count} {cart.count === 1 ? "item" : "items"})</dt><dd>{rupees(cart.subtotal)}</dd></div>
+    {cart.discount > 0 && <div className="discount"><dt>Shop offers</dt><dd>-{rupees(cart.discount)}</dd></div>}
+    <div className="total"><dt>Shop total</dt><dd>{rupees(cart.total)}</dd></div>
+  </dl>;
+}
+
+export function CartScreen({ shopId }: { shopId?: string }) {
+  const cart = useCart();
+  const cache = useQueryClient();
+  const update = useMutation({
+    scope: { id: "cart" },
+    mutationFn: ({ id, quantity }: { id: string; quantity: number }) => cartRequest(`/cart/items/${id}`, "PATCH", { quantity }),
+    onSuccess: (value) => cache.setQueryData(["cart"], value),
+  });
+  const groups = cart.data?.groups.filter(group => !shopId || group.shop.id === shopId) ?? [];
+  const menus = useQueries({
+    queries: groups.map(group => ({
+      queryKey: ["shop", group.shop.id],
+      queryFn: () => api<Menu>(`/shops/${encodeURIComponent(group.shop.id)}`),
+      enabled: groups.length > 0,
+    })),
+  });
+  if (cart.isPending) return <Pending label="Loading your cart…" />;
+  if (cart.error) return <Problem message={cart.error.message} retry={() => cart.refetch()} />;
+  const selected = shopId ? groups[0] : undefined;
+  return <>
+    <PageTitle title={selected ? `${selected.shop.name} cart` : "Your shop carts"} back={shopId ? "/cart" : undefined} />
+    {!groups.length ? <Empty icon={<ShoppingBag />} title="This cart is empty" body="Add a dish to get started."
+      href={shopId ? `/shops/${encodeURIComponent(shopId)}` : "/shops"} action={shopId ? "Visit shop" : "Explore shops"} /> : <>
+      <div className="stack">
+        {groups.map((group, groupIndex) => {
+          const shopMenu = menus[groupIndex]?.data;
+          return (
+            <section key={group.shop.id} className="surface cart-shop-card" aria-labelledby={`cart-shop-${group.shop.id}`}>
+              <div className="group-title cart-shop-head">
+                <h2 id={`cart-shop-${group.shop.id}`}><Link href={`/shops/${group.shop.id}`}>{group.shop.name}</Link></h2>
+                <span className="cart-stand-pill">Stand {group.shop.stall}</span>
+              </div>
+              {group.items.map(line => {
+                const productPhoto = line.photo_url ?? shopMenu?.products.find(p => p.id === line.product_id)?.photo_url;
+                return (
+                  <div className="cart-line" key={line.id}>
+                    <div className="cart-item-left">
+                      <div className="cart-item-thumb">
+                        {productPhoto ? (
+                          <img src={productPhoto} alt={line.name} loading="lazy" decoding="async" />
+                        ) : (
+                          <FoodPhoto food={group.shop.photo} className="cart-item-fallback" />
+                        )}
+                      </div>
+                      <div className="cart-item-copy">
+                        <strong className="cart-item-name">{line.name}</strong>
+                        {!!line.options.length && <p className="cart-item-meta">{line.options.map(o => o.name).join(", ")}</p>}
+                        {line.note && <p className="cart-item-meta">{line.note}</p>}
+                        {!line.available && <p className="unavailable">Currently unavailable</p>}
+                        <span className="cart-item-price">{rupees(line.total)}</span>
+                      </div>
+                    </div>
+                    <div className="cart-item-right">
+                      <div className="stepper" aria-label={`Quantity for ${line.name}`}>
+                        <button type="button" onClick={() => update.mutate({ id: line.id, quantity: line.quantity - 1 })} disabled={update.isPending}
+                          aria-label={line.quantity === 1 ? `Remove ${line.name}` : `Decrease ${line.name} quantity`}>
+                          <Minus size={15} />
+                        </button>
+                        <span>{line.quantity}</span>
+                        <button type="button" disabled={update.isPending || !line.available || line.quantity >= 20}
+                          onClick={() => update.mutate({ id: line.id, quantity: line.quantity + 1 })} aria-label={`Increase ${line.name} quantity`}><Plus size={15} /></button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="cart-shop-checkout">
+                <PriceBreakdown cart={group} />
+                {group.ready ? <PaletteGlassButton asChild className="wide" icon={<ArrowRight size={18} aria-hidden="true" />}>
+                  <Link href={`/checkout?shop=${encodeURIComponent(group.shop.id)}`}>{`Checkout ${group.shop.name}`}</Link>
+                </PaletteGlassButton> : <p className="unavailable">Remove unavailable items in this cart to check out.</p>}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      {update.error && <Problem message={update.error.message} />}
+    </>}
+  </>;
+}
+
+function normalizeTypedPhone(raw: string): string {
+  const withoutPrefix = raw.trim().replace(/^\+?91(?=[\s\-()]*\d{10}\b)/, "");
+  return withoutPrefix.replace(/\D/g, "").slice(0, 10);
+}
+
+export function CustomerLogin({ destination }: { destination: string }) {
+  const router = useRouter();
+  const client = useQueryClient();
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [sent, setSent] = useState(false);
+  const [nameMissing, setNameMissing] = useState(false);
+  const [phoneMissing, setPhoneMissing] = useState(false);
+  const [phoneMismatch, setPhoneMismatch] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const [mismatch, setMismatch] = useState(false);
+  const [codeMissing, setCodeMissing] = useState(false);
+  const [codeMismatch, setCodeMismatch] = useState(false);
+  const identity = {
+    email: email.trim(),
+    name: fullName.trim(),
+    phone: phone.length === 10 ? `+91${phone}` : phone,
+  };
+  const phoneInvalid = phoneMissing || phoneMismatch;
+  const emailInvalid = missing || mismatch;
+  const room = sent ? codeMissing || codeMismatch : emailInvalid;
+  const slot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (slot.current) followGlass(slot.current);
+  }, [room, nameMissing, phoneInvalid]);
+
+  useEffect(() => {
+    try {
+      const savedName = localStorage.getItem("tiffin-customer-name");
+      if (savedName) setFullName(savedName);
+      const savedPhone = localStorage.getItem("tiffin-customer-phone");
+      const digits = indianDigits(savedPhone);
+      if (digits) setPhone(digits);
+    } catch { /* Ignore storage restrictions. */ }
+  }, []);
+
+  const persistProfile = () => {
+    try {
+      if (fullName.trim()) localStorage.setItem("tiffin-customer-name", fullName.trim());
+      if (phone.length === 10) localStorage.setItem("tiffin-customer-phone", `+91${phone}`);
+    } catch { /* Ignore storage restrictions. */ }
+  };
+
+  const send = useMutation({
+    mutationFn: () => api<{ expires_in: number }>("/auth/email-code", "POST", identity),
+    onSuccess: () => {
+      persistProfile();
+      setSent(true);
+    },
+  });
+  const verify = useMutation({
+    mutationFn: () => api<User>("/auth/email-code/verify", "POST", { ...identity, code }),
+    onSuccess: user => {
+      persistProfile();
+      client.setQueryData(["user"], user);
+      router.replace(destination);
+    },
+  });
+  return <section className="auth-panel surface">
+    <span className="empty-icon"><Mail size={26} /></span>
+    <h1>{sent ? "Enter the code" : "Sign in to order"}</h1>
+    <p>{sent ? `Enter the six-digit code sent to ${identity.email}${formatIndianPhone(identity.phone) ? ` (${formatIndianPhone(identity.phone)})` : ""}.` : "Enter your name, +91 mobile number, and email to verify and track your orders."}</p>
+    <form className="stack glass-auth-form" onSubmit={(event: FormEvent) => { event.preventDefault(); if (sent) verify.mutate(); else send.mutate(); }}>
+      {sent ? (
+        <Field name="code" className="glass-field relative">
+          <FieldLabel className="glass-field-label">Verification code</FieldLabel>
+          <GlassInput
+            size="lg"
+            required
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            pattern="[0-9]{6}"
+            placeholder="Six-digit code"
+            clearLabel="Clear verification code"
+            value={code}
+            onValueChange={next => setCode(next.replace(/\D/g, ""))}
+            className="w-full"
+          />
+          <div className="glass-error-slot">
+            <GlassInputError match="valueMissing" onShownChange={setCodeMissing}>Enter the verification code.</GlassInputError>
+            <GlassInputError match="patternMismatch" onShownChange={setCodeMismatch}>Enter all 6 digits.</GlassInputError>
+          </div>
+        </Field>
+      ) : (
+        <>
+          <Field name="fullName" className={`glass-field relative${nameMissing ? " pb-9" : ""}`}>
+            <FieldLabel className="glass-field-label">Full Name</FieldLabel>
+            <GlassInput
+              size="lg"
+              type="text"
+              autoComplete="name"
+              maxLength={100}
+              required
+              placeholder="Your full name"
+              clearLabel="Clear full name"
+              start={<UserIcon size={17} aria-hidden="true" />}
+              value={fullName}
+              onValueChange={setFullName}
+              className="w-full"
+            />
+            <div className="glass-error-slot">
+              <GlassInputError match="valueMissing" onShownChange={setNameMissing}>Enter your full name.</GlassInputError>
+            </div>
+          </Field>
+          <Field name="phone" className={`glass-field relative${phoneInvalid ? " pb-9" : ""}`}>
+            <FieldLabel className="glass-field-label">Phone number</FieldLabel>
+            <GlassInput
+              size="lg"
+              type="tel"
+              inputMode="numeric"
+              autoComplete="tel-national"
+              maxLength={10}
+              pattern="[0-9]{10}"
+              required
+              start={<span className="glass-phone-prefix"><Phone size={15} aria-hidden="true" /><span>+91</span></span>}
+              placeholder="10-digit mobile number"
+              clearLabel="Clear phone number"
+              value={phone}
+              onValueChange={next => setPhone(normalizeTypedPhone(next))}
+              className="w-full"
+            />
+            <div className="glass-error-slot">
+              <GlassInputError match="valueMissing" onShownChange={setPhoneMissing}>Enter your 10-digit mobile number.</GlassInputError>
+              <GlassInputError match="patternMismatch" onShownChange={setPhoneMismatch}>Enter all 10 digits.</GlassInputError>
+            </div>
+          </Field>
+          <Field name="email" className="glass-field relative">
+            <FieldLabel className="glass-field-label">Email address</FieldLabel>
+            <GlassInput
+              size="lg"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              maxLength={180}
+              required
+              start={<Mail size={17} aria-hidden="true" />}
+              placeholder="you@example.com"
+              clearLabel="Clear email address"
+              value={email}
+              onValueChange={setEmail}
+              className="w-full"
+            />
+            <div className="glass-error-slot">
+              <GlassInputError match="valueMissing" onShownChange={setMissing}>Enter your email address.</GlassInputError>
+              <GlassInputError match="typeMismatch" onShownChange={setMismatch}>Enter a valid email address.</GlassInputError>
+            </div>
+          </Field>
+        </>
+      )}
+      {(verify.error || send.error) && <Problem message={(verify.error || send.error)?.message ?? ""} />}
+      <div
+        ref={slot}
+        className={`transition-transform duration-[250ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none ${room ? "translate-y-11" : ""}`}
+      >
+        <PaletteGlassButton
+          type="submit"
+          className="glass-auth-submit wide"
+          disabled={send.isPending || verify.isPending}
+        >
+          {sent ? "Verify and continue" : "Send verification code"}
+        </PaletteGlassButton>
+      </div>
+      {sent && <div className="secondary-actions">
+        <Button type="button" variant="ghost" onClick={() => { setSent(false); setCode(""); verify.reset(); send.reset(); }}>Change email</Button>
+        <Button type="button" variant="ghost" onClick={() => send.mutate()} disabled={send.isPending}>Resend code</Button>
+      </div>}
+    </form>
+  </section>;
+}
+
+function checkoutKey(cart: CartGroup) {
+  const storageKey = `tiffin-checkout-key:${cart.shop.id}:upi`;
+  const signature = [cart.total, ...cart.items.map(line => `${line.id}:${line.quantity}`)].join("|");
+  const cached = sessionStorage.getItem(storageKey);
+  if (cached?.startsWith(signature + "=")) return cached.slice(signature.length + 1);
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), part => part.toString(16).padStart(2, "0")).join("");
+  sessionStorage.setItem(storageKey, `${signature}=${key}`);
+  return key;
+}
+
+export function Checkout({ shopId }: { shopId?: string }) {
+  const router = useRouter();
+  const client = useQueryClient();
+  const cart = useCart();
+  const user = useUser();
+  const pay = useMutation({
+    mutationFn: (value: CartGroup) => api<Order>(`/checkout/shops/${encodeURIComponent(value.shop.id)}`, "POST", {
+      key: checkoutKey(value), expected_total: value.total, method: "upi",
+    }),
+    onError: () => { void cart.refetch(); },
+    onSuccess: order => {
+      client.setQueryData(["order", order.id], order);
+      void client.invalidateQueries({ queryKey: ["cart"] });
+      void client.invalidateQueries({ queryKey: ["orders"] });
+      router.replace(`/checkout?pay=${order.id}`);
+    },
+  });
+  if (cart.isPending || user.isPending) return <Pending />;
+  if (cart.error || user.error) return <Problem message={(cart.error || user.error)?.message ?? ""} retry={() => { void cart.refetch(); void user.refetch(); }} />;
+  if (pay.isSuccess) return <Pending label="Opening your order…" />;
+  if (!cart.data.count) return <Empty icon={<ShoppingBag />} title="Your cart is empty" body="Add food before checking out." href="/shops" action="Browse shops" />;
+  const group = shopId ? cart.data.groups.find(candidate => candidate.shop.id === shopId)
+    : cart.data.groups.length === 1 ? cart.data.groups[0] : undefined;
+  if (!group) return <Empty icon={<ShoppingBag />} title={shopId ? "This shop cart is empty" : "Choose a shop cart"}
+    body="Open a shop cart to check out." href="/cart" action="View shop carts" />;
+  const shopQuery = `?shop=${encodeURIComponent(group.shop.id)}`;
+  if (user.data?.role !== "customer") return <CustomerLogin destination={`/checkout${shopQuery}`} />;
+  const missingUpi = group.total > 0 && !group.shop.upi_enabled;
+  const checkoutError = pay.error instanceof ApiError && pay.error.status === 404 && pay.error.message === "Not Found"
+    ? "Shop checkout needs the latest server update. Please refresh after the server is updated."
+    : pay.error?.message;
+  return <>
+    <PageTitle title={group.shop.name} eyebrow="SHOP CHECKOUT" back={`/cart${shopQuery}`} />
+    <form className="stack" onSubmit={event => {
+      event.preventDefault();
+      if (pay.isPending || !group.ready || missingUpi) return;
+      pay.mutate(group);
+    }}>
+      <section className="surface details">
+        {user.data.email ? <Mail size={22} /> : <Smartphone size={22} />}
+        <div>
+          <h2>Signed in as{user.data.name ? ` · ${user.data.name}` : ""}</h2>
+          <p>{[formatIndianPhone(user.data.phone), user.data.email].filter(Boolean).join(" · ")}</p>
+        </div>
+      </section>
+      {group.total > 0 && <section className="surface checkout-payment">
+        <h2>Pay by UPI</h2>
+        <p>Pay this shop with a UPI app or by scanning its QR code.</p>
+      </section>}
+      <PriceBreakdown cart={group} />
+      {!group.ready && <Problem message="Remove unavailable items in this cart to check out." />}
+      {checkoutError && <Problem message={checkoutError} />}
+      {missingUpi && <Problem message={`UPI is not set up for ${group.shop.name}.`} />}
+      <PaletteGlassButton type="submit" className="wide" icon={<Smartphone size={19} aria-hidden="true" />} iconPosition="start"
+        disabled={pay.isPending || !group.ready || missingUpi}>
+        {pay.isPending ? "Preparing payment." : group.total > 0 ? "Place order and get UPI QR" : "Place order"}
+      </PaletteGlassButton>
+    </form>
+  </>;
+}
+
+function OrderCard({ order }: { order: Order }) {
+  const totalQty = order.shops.reduce((sum, shop) => sum + shop.items.reduce((s, line) => s + line.quantity, 0), 0);
+  const summary = order.shops.flatMap(shop => shop.items.map(line => `${line.quantity}× ${line.name}`)).join(", ");
+  return <Link href={`/orders/${order.id}`} className="surface order-card">
+    <span className="order-icon"><ReceiptText size={22} /></span>
+    <span className="order-card-body">
+      <strong>Order #{order.id.slice(0, 6).toUpperCase()}</strong>
+      {order.shops.some(shop => shop.payment_status === "pending") && <small>UPI payment pending</small>}
+      <small>{order.shops.map(shop => shop.shop_name).join(" · ")}</small>
+      <small className="order-card-items">{totalQty} {totalQty === 1 ? "item" : "items"} · {summary}</small>
+    </span>
+    <span className="order-card-bill">
+      <small>Bill</small>
+      <strong>{rupees(order.total)}</strong>
+    </span>
+  </Link>;
+}
+
+export function Orders({ id, paymentView = false }: { id?: string; paymentView?: boolean }) {
+  const cart = useCart();
+  const user = useUser();
+  const result = useQuery<Order | Order[]>({
+    queryKey: id ? ["order", id] : ["orders"],
+    queryFn: () => id ? api<Order>(`/orders/${encodeURIComponent(id)}`) : api<Order[]>("/orders"),
+    enabled: user.data?.role === "customer",
+    refetchInterval: id ? 3000 : 10000,
+  });
+  if (user.error) return <Problem message={user.error.message} retry={() => user.refetch()} />;
+  if (user.isPending) return <Pending />;
+  if (user.data?.role !== "customer") return <CustomerLogin destination={id ? `/orders/${encodeURIComponent(id)}` : "/orders"} />;
+  if (result.isPending) return <Pending label="Loading your orders…" />;
+  if (result.error) return <Problem message={result.error.message} retry={() => result.refetch()} />;
+  if (Array.isArray(result.data)) return <>
+    <PageTitle title="Your orders" />
+    {result.data.length ? <div className="stack">{result.data.map(order => <OrderCard key={order.id} order={order} />)}</div>
+      : <Empty icon={<ReceiptText />} title="No orders yet" body="Orders placed from this account will appear here." href="/shops" action="Browse shops" />}
+  </>;
+  const order = result.data;
+  const complete = order.shops.every(shop => shop.status === "completed");
+  const awaitingUpi = order.shops.some(shop => shop.payment_status === "pending");
+  const totalQty = order.shops.reduce((sum, shop) => sum + shop.items.reduce((s, line) => s + line.quantity, 0), 0);
+  if (paymentView) return <>
+    <PageTitle title="Pay via UPI" back={`/orders/${order.id}`} />
+    <section className="surface stack">
+      <h2>Order total {rupees(order.total)}</h2>
+      <p>{awaitingUpi ? "If you've paid, wait for the shop to verify your payment before trying again." : "There are no outstanding UPI payments for this order."}</p>
+    </section>
+    {order.shops.map(shop => <section key={shop.id} className="surface stack upi-card">
+      <div className="group-title"><h2>{shop.shop_name}</h2><strong>{rupees(shop.subtotal - shop.discount)}</strong></div>
+      <ul className="order-item-list" aria-label={`${shop.shop_name} items`}>{shop.items.map(item => <li key={item.id} className="order-item-row"><span>{item.quantity} × {item.name}</span><strong>{rupees(item.total)}</strong></li>)}</ul>
+      {shop.payment_status === "pending" && <UpiPayment shop={shop} />}
+      {shop.payment_status === "confirmed" && <p>Payment confirmed by the kitchen.</p>}
+    </section>)}
+    <Link className="button button-outline wide" href={`/orders/${order.id}`}>View order status <ArrowRight size={18} /></Link>
+    {!!cart.data?.count && <Link className="button button-outline wide" href="/cart">View other shop carts <ArrowRight size={18} /></Link>}
+  </>;
+  return <>
+    <PageTitle title={complete ? "Order collected" : "Track your order"} eyebrow={`ORDER #${order.id.slice(0, 6).toUpperCase()}`} back="/orders" />
+    <div className="tracking-summary surface">
+      <CheckCircle2 size={25} />
+      <div>
+        <h2>{awaitingUpi ? "Awaiting UPI payment confirmation" : "Order confirmed"}</h2>
+        <p>{totalQty} {totalQty === 1 ? "item" : "items"} · Total bill {rupees(order.total)}</p>
+      </div>
+    </div>
+    {awaitingUpi && <Link className="button button-outline wide" href={`/checkout?pay=${order.id}`}>Open UPI payment</Link>}
+    {!complete && (!awaitingUpi || order.shops.some(shop => shop.status === "ready")) && <section className="pickup" aria-label="Collection code">
+      <span>Collection code</span><strong>{order.pickup_code}</strong><p>Show this code to the kitchen when your food is ready.</p>
+    </section>}
+    <div className="stack">
+      {order.shops.map(shop => {
+        const shopQty = shop.items.reduce((sum, line) => sum + line.quantity, 0);
+        const shopBill = shop.subtotal - shop.discount;
+        return (
+          <section key={shop.id} className="surface track-card">
+            <div className="track-card-head">
+              <div>
+                <p className="eyebrow"><MapPin size={13} /> Stand {shop.stall}</p>
+                <h2>{shop.shop_name}</h2>
+              </div>
+              <span className={`status ${shop.status}`}>{shop.payment_status === "pending" ? "Awaiting payment" : statusLabel[shop.status]}</span>
+            </div>
+            <ul className="order-item-list" aria-label={`${shop.shop_name} items`}>
+              {shop.items.map(line => (
+                <li key={line.id} className="order-item-row">
+                  <div className="order-item-left">
+                    <span className="order-qty-pill">{line.quantity}×</span>
+                    <div className="order-item-info">
+                      <strong className="order-line-name">{line.name}</strong>
+                      {!!line.options.length && <small>{line.options.map(o => o.name).join(", ")}</small>}
+                      {line.note && <small>Note: {line.note}</small>}
+                    </div>
+                  </div>
+                  <strong className="order-line-amount">{rupees(line.total)}</strong>
+                </li>
+              ))}
+            </ul>
+            <div className="track-card-foot">
+              <span className="subtle">{shopQty} {shopQty === 1 ? "item" : "items"}</span>
+              <strong className="track-shop-bill">Shop bill · {rupees(shopBill)}</strong>
+            </div>
+          </section>
+        );
+      })}
+    </div>
+    <dl className="totals" aria-label="Order bill summary">
+      <div><dt>Items subtotal ({totalQty} {totalQty === 1 ? "item" : "items"})</dt><dd>{rupees(order.subtotal)}</dd></div>
+      {order.discount > 0 && <div className="discount"><dt>Shop offers</dt><dd>−{rupees(order.discount)}</dd></div>}
+      <div className="total"><dt>Total bill</dt><dd>{rupees(order.total)}</dd></div>
+    </dl>
+  </>;
+}

@@ -1,0 +1,49 @@
+# Environment and secrets
+.env*
+!.env.example
+
+# Local databases and backups
+.data/
+foodcourt-data-backups/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite*
+
+# Python / backend
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Node / Next.js / frontend
+node_modules/
+.next/
+out/
+.vercel/
+next-env.d.ts
+*.tsbuildinfo
+
+# Playwright and test artifacts
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
+# External audit tooling
+codex-security-main/
+
+# Logs and OS junk
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini

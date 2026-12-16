@@ -1,0 +1,105 @@
+import asyncio
+from contextlib import asynccontextmanager, suppress
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from .admin import admin
+from .api import api, directory_data, storefront_data
+from .catalog_cache import invalidate_catalog, store_catalog_entry
+from .config import settings
+from .db import SessionLocal
+from .notifications import router as notifications
+from .request_limits import RequestBodyLimit
+from .web_push import public_key, push_worker
+
+
+def _warm_public_catalog() -> None:
+    try:
+        with SessionLocal() as db:
+            store_catalog_entry("storefront", storefront_data(db), ttl=300, soft_ttl=15)
+            store_catalog_entry("directory", directory_data(db), ttl=300, soft_ttl=30)
+    except Exception:
+        pass
+
+
+@asynccontextmanager
+async def lifespan(_):
+    settings.validate()
+    worker = asyncio.create_task(push_worker()) if public_key() and not settings.external_push_worker else None
+    warm = asyncio.create_task(asyncio.to_thread(_warm_public_catalog)) if not settings.external_push_worker else None
+    try:
+        yield
+    finally:
+        if warm:
+            warm.cancel()
+            with suppress(asyncio.CancelledError):
+                await warm
+        if worker:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+
+
+class StreamAwareGZip(GZipMiddleware):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"] == "/api/v1/notifications/stream":
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
+app = FastAPI(
+    title="Food Court API", version="0.1.0", lifespan=lifespan,
+    docs_url=None, redoc_url=None, openapi_url=None,
+)
+app.add_middleware(StreamAwareGZip, minimum_size=500)
+app.add_middleware(RequestBodyLimit)
+app.include_router(api)
+app.include_router(admin)
+app.include_router(notifications)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, error: RequestValidationError):
+    details = [{key: issue[key] for key in ("loc", "msg", "type")} for issue in error.errors()]
+    return JSONResponse({"detail": details}, status_code=422)
+
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(PoolTimeout)
+async def unavailable(_request: Request, _error: Exception):
+    return JSONResponse(
+        {"detail": "The database is temporarily unavailable. Try again shortly."},
+        status_code=503,
+        headers={"Retry-After": "5"},
+    )
+
+
+@app.middleware("http")
+async def web_safety(request: Request, call_next):
+    if request.method in {"POST", "PATCH", "DELETE", "PUT"}:
+        origin = request.headers.get("origin")
+        allowed = settings.allowed_origins
+        if (
+            request.headers.get("sec-fetch-site") == "cross-site"
+            or origin
+            and origin not in allowed
+        ):
+            response = JSONResponse({"detail": "Request origin is not allowed."}, status_code=403)
+        else:
+            response = await call_next(request)
+    else:
+        response = await call_next(request)
+    path = request.url.path
+    if (request.method in {"POST", "PATCH", "DELETE", "PUT"} and 200 <= response.status_code < 300
+        and path.startswith("/api/v1/admin/") and not path.startswith("/api/v1/admin/orders/")):
+        invalidate_catalog()
+    if path.startswith("/api/v1"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
