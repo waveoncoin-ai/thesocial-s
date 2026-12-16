@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -62,6 +63,15 @@ app.add_middleware(RequestBodyLimit)
 app.include_router(api)
 app.include_router(admin)
 app.include_router(notifications)
+
+
+@app.api_route("/health", methods=["GET", "HEAD"])
+def health_check():
+    return {
+        "success": True,
+        "message": "Server is healthy",
+        "timestamp": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+    }
 
 
 @app.exception_handler(RequestValidationError)
