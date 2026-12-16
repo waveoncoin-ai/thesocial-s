@@ -109,8 +109,10 @@ def add_line(
     options: list[str],
     note: str,
 ) -> None:
-    product = db.get(Product, product_id)
-    shop = db.get(Shop, product.shop_id) if product else None
+    row = db.execute(
+        select(Product, Shop).join(Shop, Product.shop_id == Shop.id).where(Product.id == product_id)
+    ).first()
+    product, shop = row if row else (None, None)
     if (
         not product
         or product.removed
@@ -155,27 +157,15 @@ def quote(db: Session, cart: Cart | None, *, shop_id: str | None = None) -> dict
     groups = {}
     items = cart.items if cart else []
     product_ids = {item["product_id"] for item in items}
-    products_by_id = (
-        {
-            product.id: product
-            for product in db.scalars(select(Product).where(Product.id.in_(product_ids)))
-        }
-        if product_ids
-        else {}
-    )
-    shop_ids = {
-        product.shop_id
-        for product in products_by_id.values()
-        if shop_id is None or product.shop_id == shop_id
-    }
-    shops_by_id = (
-        {
-            shop.id: shop
-            for shop in db.scalars(select(Shop).where(Shop.id.in_(shop_ids)))
-        }
-        if shop_ids
-        else {}
-    )
+    products_by_id: dict[str, Product] = {}
+    shops_by_id: dict[str, Shop] = {}
+    if product_ids:
+        for product, shop in db.execute(
+            select(Product, Shop).join(Shop, Product.shop_id == Shop.id).where(Product.id.in_(product_ids))
+        ):
+            products_by_id[product.id] = product
+            if shop_id is None or shop.id == shop_id:
+                shops_by_id[shop.id] = shop
     for item in items:
         product = products_by_id.get(item["product_id"])
         if not product:

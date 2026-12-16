@@ -125,7 +125,7 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
       {screen}
     </main>
     {!hideCustomerNav && !isFocused && <BottomGlassNav path={path} cartCount={cart.preview?.count ?? 0} />}
-    <GlassToaster title="Notifications" side="top" align="end" className="glass-toaster-root" />
+    <GlassToaster title="Notifications" side="top" align="end" gather={false} className="glass-toaster-root" />
   </div>;
 }
 

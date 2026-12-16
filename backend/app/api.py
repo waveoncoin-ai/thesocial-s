@@ -655,8 +655,8 @@ def add_item(body: AddInput, request: Request, response: Response, db: DB):
 
 @api.patch("/cart/items/{line_id}")
 def update_item(line_id: str, body: QuantityInput, request: Request, response: Response, db: DB):
-    cart = cart_for(db, request, response, create=True)
-    if not any(line["id"] == line_id for line in cart.items):
+    cart = cart_for(db, request, response, create=False)
+    if not cart or not any(line["id"] == line_id for line in cart.items):
         raise HTTPException(404, "This item is no longer in your cart.")
     cart.items = [
         line | {"quantity": body.quantity} if line["id"] == line_id else line

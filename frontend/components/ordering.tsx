@@ -2,12 +2,12 @@
 
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2, LoaderCircle, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
+import { ArrowRight, CheckCircle2, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, cartRequest, formatIndianPhone, indianDigits, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
-import { useCart, useUser } from "@/lib/queries";
+import { api, ApiError, formatIndianPhone, indianDigits, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
+import { useCart, useUpdateCartQuantity, useUser } from "@/lib/queries";
 import { useCartClient } from "./cart-provider";
 import { GlassInput, GlassInputError } from "./liquid-glass/glass-input";
 import { followGlass } from "./liquid-glass/glass-layer";
@@ -26,18 +26,14 @@ function PriceBreakdown({ cart }: { cart: CartGroup }) {
 
 export function CartScreen({ shopId }: { shopId?: string }) {
   const cart = useCart();
-  const cache = useCartClient();
-  const update = useMutation({
-    scope: { id: "cart" },
-    mutationFn: ({ id, quantity }: { id: string; quantity: number }) => cartRequest(`/cart/items/${id}`, "PATCH", { quantity }),
-    onSuccess: (value) => cache.setQueryData(["cart"], value),
-  }, cache);
+  const update = useUpdateCartQuantity();
   const groups = cart.preview?.groups.filter(group => !shopId || group.shop.id === shopId) ?? [];
   const menus = useQueries({
     queries: groups.map(group => ({
       queryKey: ["shop", group.shop.id],
       queryFn: () => api<Menu>(`/shops/${encodeURIComponent(group.shop.id)}`),
       enabled: group.items.some(line => line.photo_url === undefined),
+      staleTime: 60_000,
     })),
   });
   if (cart.isPending && !cart.preview) return <Pending label="Loading your cart…" />;
@@ -58,7 +54,7 @@ export function CartScreen({ shopId }: { shopId?: string }) {
               </div>
               {group.items.map(line => {
                 const productPhoto = line.photo_url ?? shopMenu?.products.find(p => p.id === line.product_id)?.photo_url;
-                const updating = update.isPending && update.variables?.id === line.id;
+                const pendingLine = line.id.startsWith("pending-");
                 return (
                   <div className="cart-line" key={line.id}>
                     <div className="cart-item-left">
@@ -79,33 +75,29 @@ export function CartScreen({ shopId }: { shopId?: string }) {
                     </div>
                     <div className="cart-item-right">
                       <div className="stepper" aria-label={`Quantity for ${line.name}`}>
-                        <button type="button" onClick={() => update.mutate({ id: line.id, quantity: line.quantity - 1 })} disabled={group.saving || update.isPending}
+                        <button type="button" onClick={() => update.mutate(line.id, line.quantity - 1)} disabled={pendingLine}
                           aria-label={line.quantity === 1 ? `Remove ${line.name}` : `Decrease ${line.name} quantity`}>
                           <Minus size={15} />
                         </button>
-                        <span role="status" aria-label={updating ? "Updating quantity" : undefined}>
-                          {updating ? <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden="true" /> : line.quantity}
-                        </span>
-                        <button type="button" disabled={group.saving || update.isPending || !line.available || line.quantity >= 20}
-                          onClick={() => update.mutate({ id: line.id, quantity: line.quantity + 1 })} aria-label={`Increase ${line.name} quantity`}><Plus size={15} /></button>
+                        <span>{line.quantity}</span>
+                        <button type="button" disabled={pendingLine || !line.available || line.quantity >= 20}
+                          onClick={() => update.mutate(line.id, line.quantity + 1)} aria-label={`Increase ${line.name} quantity`}><Plus size={15} /></button>
                       </div>
                     </div>
                   </div>
                 );
               })}
               <div className="cart-shop-checkout">
-                {group.saving ? <p className="subtle" role="status">Saving your cart…</p> : <>
-                  <PriceBreakdown cart={group} />
-                  {group.ready ? <PaletteGlassButton asChild className="wide" icon={<ArrowRight size={18} aria-hidden="true" />}>
-                    <Link href={`/checkout?shop=${encodeURIComponent(group.shop.id)}`}>{`Checkout ${group.shop.name}`}</Link>
-                  </PaletteGlassButton> : <p className="unavailable">Remove unavailable items in this cart to check out.</p>}
-                </>}
+                <PriceBreakdown cart={group} />
+                {group.ready ? <PaletteGlassButton asChild className="wide" icon={<ArrowRight size={18} aria-hidden="true" />}>
+                  <Link href={`/checkout?shop=${encodeURIComponent(group.shop.id)}`}>{`Checkout ${group.shop.name}`}</Link>
+                </PaletteGlassButton> : <p className="unavailable">Remove unavailable items in this cart to check out.</p>}
               </div>
             </section>
           );
         })}
       </div>
-      {update.error && <Problem message={update.error.message} />}
+      {update.error && <Problem message={update.error} />}
     </>}
   </>;
 }
@@ -333,7 +325,7 @@ export function Checkout({ shopId }: { shopId?: string }) {
       router.replace(`/checkout?pay=${order.id}`);
     },
   }, cartClient);
-  if (cart.isAdding) return <Pending label="Saving your cart…" />;
+  if (cart.isAdding || cart.isSyncing) return <Pending label="Saving your cart…" />;
   if (cart.isPending || user.isPending) return <Pending />;
   if (cart.error || user.error) return <Problem message={(cart.error || user.error)?.message ?? ""} retry={() => { void cart.refetch(); void user.refetch(); }} />;
   if (pay.isSuccess) return <Pending label="Opening your order…" />;

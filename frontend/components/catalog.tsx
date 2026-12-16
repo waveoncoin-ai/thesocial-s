@@ -281,17 +281,12 @@ export function ShopDirectory({ data }: { data: Storefront }) {
   ].filter(Boolean).join(" · ");
   const add = useAddItem();
   const [inspecting, setInspecting] = useState<{ product: Product; shop: Shop; showNote?: boolean } | null>(null);
-  const [toast, setToast] = useState("");
+  const [announcement, setAnnouncement] = useState("");
 
-  async function addProduct(shop: Shop, product: Product, options: string[] = [], note = "") {
-    setToast("");
+  function addProduct(shop: Shop, product: Product, options: string[] = [], note = "") {
     setInspecting(current => current?.product.id === product.id ? null : current);
-    try {
-      await add.mutateAsync({ shop, product, options, note });
-      setToast(`${product.name} added to your cart.`);
-    } catch {
-      // The mutation removes the pending item and displays the failure.
-    }
+    setAnnouncement(`${product.name} added to your cart.`);
+    add.mutate({ shop, product, options, note });
   }
 
   return <>
@@ -303,7 +298,7 @@ export function ShopDirectory({ data }: { data: Storefront }) {
         <Link href="/shops" className="text-button">Clear filters</Link>
       </div>
     )}
-    <div aria-live="polite" className={toast ? "toast" : "sr-only"}>{toast}</div>
+    <div aria-live="polite" className="sr-only">{announcement}</div>
     {search.isFetching && !shops.length && <Pending label="Searching menus…" />}
     {search.error && <Problem message={search.error.message} retry={() => search.refetch()} />}
     {(!search.isFetching || shops.length > 0) && !search.error && (shops.length
@@ -488,15 +483,10 @@ export function ShopMenu({ id }: { id: string }) {
     (category === "All" || product.category === category)
     && `${product.name} ${product.description}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const tables = ["Menu", "Offers", "About"];
-  async function addProduct(product: Product, options: string[] = [], note = "") {
-    setMessage("");
+  function addProduct(product: Product, options: string[] = [], note = "") {
     setInspecting(current => current?.product.id === product.id ? null : current);
-    try {
-      await add.mutateAsync({ shop, product, options, note });
-      setMessage(`${product.name} added to your cart.`);
-    } catch {
-      // The mutation removes the pending item and displays the failure.
-    }
+    setMessage(`${product.name} added to your cart.`);
+    add.mutate({ shop, product, options, note });
   }
   return <>
     <Link href="/shops" className="button button-ghost shop-back"><ArrowLeft size={18} /> All shops</Link>
@@ -507,7 +497,7 @@ export function ShopMenu({ id }: { id: string }) {
     </section>
     <div className="tab-row" aria-label="Shop sections">{tables.map(name => <button key={name} type="button"
       className={tab === name ? "tab active" : "tab"} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}</div>
-    <div aria-live="polite" className={message ? "toast" : "sr-only"}>{message}</div>
+    <div aria-live="polite" className="sr-only">{message}</div>
     {tab === "Offers" && <div className="stack">
       {offers.length ? offers.map(offer => <article className="surface details" key={offer.id}><Tag size={21} aria-hidden="true" /><div>
         <h2>{offer.title}</h2>
@@ -590,7 +580,7 @@ export function ShopMenu({ id }: { id: string }) {
     </>}
     {shopCart && <PaletteGlassButton asChild className="cart-float">
       <Link href={shopCartHref} prefetch={false} onNavigate={event => navigateStorefront(event, shopCartHref)}>
-        <span>{shopCart.count} {shopCart.count === 1 ? "item" : "items"} · {shopCart.saving ? "Saving…" : rupees(shopCart.total)}</span>
+        <span>{shopCart.count} {shopCart.count === 1 ? "item" : "items"} · {rupees(shopCart.total)}</span>
         <span>View cart <ArrowRight size={17} aria-hidden="true" /></span>
       </Link>
     </PaletteGlassButton>}
@@ -623,7 +613,7 @@ function FoodDetailSheet({
   initialShowNote?: boolean;
   pending: boolean;
   close: () => void;
-  submit: (p: Product, options: string[], note: string) => Promise<void>;
+  submit: (p: Product, options: string[], note: string) => void;
 }) {
   const box = useRef<HTMLDialogElement>(null);
   const [checked, setChecked] = useState<string[]>([]);
