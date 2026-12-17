@@ -60,10 +60,10 @@ def test_realtime_catalog_and_order_scope(customer):
         path = f"{P}/admin/orders/{order['shops'][0]['id']}"
         for ws in (customer_ws, vendor_ws, owner_ws):
             assert receive_change(ws) == {"type": "order"}
-        assert vendor.post(f"{path}/confirm-upi").status_code == 200
+        assert vendor.post(f"{path}/confirm-upi").json()["status"] == "accepted"
         for ws in (customer_ws, vendor_ws, owner_ws):
             assert receive_change(ws) == {"type": "order"}
-        for status in ("accepted", "ready", "completed"):
+        for status in ("ready", "completed"):
             assert vendor.patch(path, json={"status": status, "pickup_code": order["pickup_code"]}).status_code == 200
             for ws in (customer_ws, vendor_ws, owner_ws):
                 assert receive_change(ws) == {"type": "order"}

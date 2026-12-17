@@ -355,28 +355,34 @@ def confirm_upi_payment(shop_order_id: str, request: Request, db: DB, body: UpiC
         raise HTTPException(404, "Order not found.")
     if not ticket.upi_id:
         raise HTTPException(409, "This order does not need a UPI payment.")
-    # Older clients may still provide a reference. Retain those audit records,
-    # but confirming an actually credited payment no longer requires one.
+    # Staff must verify the payment in their merchant app before pressing this
+    # button. Confirmation and acceptance are one atomic, row-locked action.
     bank_reference = body.bank_reference if body else None
-    if payment_pending(ticket):
-        now = utcnow()
-        try:
-            db.execute(
-                update(ShopOrder)
-                .where(ShopOrder.id == ticket.id, ShopOrder.upi_confirmed_at.is_(None))
-                .values(upi_bank_reference=bank_reference, upi_confirmed_at=now,
-                        upi_confirmed_by=user.id, updated_at=now)
-            )
-            db.add(SecurityEvent(actor_id=user.id, action="upi_payment_confirmed", resource_id=ticket.id))
-            owner_id = db.scalar(select(Order.user_id).where(Order.id == ticket.order_id))
-            db.commit()
-            request.state.realtime_change = {"type": "order", "user_id": owner_id, "shop_id": ticket.shop_id}
-        except IntegrityError as error:
-            db.rollback()
-            raise HTTPException(409, "That bank reference was already used for another order.") from error
-        db.refresh(ticket)
-    if bank_reference is not None and ticket.upi_bank_reference != bank_reference:
+    pending = payment_pending(ticket)
+    if not pending and bank_reference is not None and ticket.upi_bank_reference != bank_reference:
         raise HTTPException(409, "This payment was already confirmed with a different bank reference.")
+    if not pending and ticket.status != "received":
+        return audited_ticket_json(db, ticket)
+
+    now = utcnow()
+    try:
+        if pending:
+            ticket.upi_bank_reference = bank_reference
+            ticket.upi_confirmed_at = now
+            ticket.upi_confirmed_by = user.id
+            db.add(SecurityEvent(actor_id=user.id, action="upi_payment_confirmed", resource_id=ticket.id))
+        ticket.updated_at = now
+        if ticket.status == "received":
+            ticket.status = "accepted"
+            db.add(OrderEvent(shop_order_id=ticket.id, from_status="received", to_status="accepted", actor_id=user.id))
+            owner_id = notify_customer(db, ticket)
+        else:
+            owner_id = db.scalar(select(Order.user_id).where(Order.id == ticket.order_id))
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(409, "That payment confirmation could not be saved. Check for a duplicate bank reference.") from error
+    request.state.realtime_change = {"type": "order", "user_id": owner_id, "shop_id": ticket.shop_id}
     return audited_ticket_json(db, ticket)
 
 

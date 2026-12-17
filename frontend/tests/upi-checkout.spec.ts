@@ -142,9 +142,9 @@ test("mobile checkout shows the kitchen QR and UPI link until staff confirm paym
     await admin.getByRole("button", { name: "Sign in", exact: true }).click();
     const ticket = admin.locator(".ticket").filter({ hasText: "Awaiting UPI payment" }).filter({ hasText: "Smoked Paneer Pizza" }).first();
     await expect(ticket).toBeVisible();
-    await expect(ticket.getByRole("button", { name: "Accept order" })).toHaveCount(0);
+    await expect(ticket.getByRole("button", { name: "Accept order", exact: true })).toHaveCount(0);
     await expect(ticket.getByLabel("Bank transaction reference")).toHaveCount(0);
-    await ticket.getByRole("button", { name: "Confirm UPI received" }).click();
+    await ticket.getByRole("button", { name: "Confirm UPI & accept order" }).click();
     await expect(page.getByText("Payment confirmed by the kitchen.")).toBeVisible();
     await expect(qr).toHaveCount(0);
     await page.getByRole("link", { name: "View other shop carts" }).click();

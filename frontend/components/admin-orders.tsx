@@ -71,16 +71,22 @@ function Ticket({ order, products, showShop }: {
   const action = nextStatus[order.status];
   const customerPhone = formatIndianPhone(order.customer_phone);
   const callHref = telPhoneHref(order.customer_phone);
-  const refresh = () => Promise.all([
-    client.invalidateQueries({ queryKey: ["dashboard"] }),
-    client.invalidateQueries({ queryKey: ["analytics"] }),
-  ]);
+  const refresh = async (updated: ShopOrder) => {
+    // Use the authoritative mutation result immediately; background reads refresh
+    // other metrics without making the next order button wait on an extra request.
+    await client.cancelQueries({ queryKey: ["dashboard"] });
+    client.setQueriesData<Dashboard>({ queryKey: ["dashboard"] }, previous => previous ? {
+      ...previous, orders: previous.orders.map(ticket => ticket.id === updated.id && Date.parse(updated.updated_at) >= Date.parse(ticket.updated_at) ? updated : ticket),
+    } : previous);
+    void client.invalidateQueries({ queryKey: ["dashboard"] });
+    void client.invalidateQueries({ queryKey: ["analytics"] });
+  };
   const update = useMutation({
-    mutationFn: () => api(`/admin/orders/${order.id}`, "PATCH", { status: action?.status, pickup_code: code }),
+    mutationFn: () => api<ShopOrder>(`/admin/orders/${order.id}`, "PATCH", { status: action?.status, pickup_code: code }),
     onSuccess: refresh,
   });
   const confirmUpi = useMutation({
-    mutationFn: () => api(`/admin/orders/${order.id}/confirm-upi`, "POST"),
+    mutationFn: () => api<ShopOrder>(`/admin/orders/${order.id}/confirm-upi`, "POST"),
     onSuccess: refresh,
   });
 
@@ -154,7 +160,7 @@ function Ticket({ order, products, showShop }: {
         <div><dt>Payment note</dt><dd>{order.id.slice(0, 8).toUpperCase()}</dd></div>
       </dl>
       {confirmUpi.error && <Problem message={confirmUpi.error.message} />}
-      <Button type="submit" disabled={confirmUpi.isPending}>{confirmUpi.isPending ? "Confirming…" : "Confirm UPI received"}</Button>
+      <Button type="submit" disabled={confirmUpi.isPending}>{confirmUpi.isPending ? "Confirming…" : "Confirm UPI & accept order"}</Button>
     </form>}
     {action && !awaitingPayment && <form className="stack" onSubmit={event => { event.preventDefault(); update.mutate(); }}>
       {action.status === "completed" && <label className="form-field">Collection code

@@ -406,3 +406,26 @@ def test_all_menu_items_are_vegetarian_even_for_legacy_clients(customer):
         menu = customer.get(f"{P}/shops/ember-pizza").json()["products"]
         assert menu and all("Vegetarian" in item["dietary"] for item in menu)
         assert customer.get(f"{P}/search?q=Vegetarian+policy+test").json() == customer.get(f"{P}/search?q=Vegetarian+policy+test&veg=true").json()
+
+
+def test_cart_delta_updates_are_locked_and_scoped_to_cart(customer):
+    from concurrent.futures import ThreadPoolExecutor
+    item_path = f"{P}/cart/items"
+    body = {"product_id": "ember-pizza-1"}
+    initial = customer.post(item_path, json=body).json()
+    line_id = initial["groups"][0]["items"][0]["id"]
+    path = f"{item_path}/{line_id}"
+    with TestClient(app, base_url="https://testserver") as other:
+        assert other.patch(path, json={"delta": -1}).status_code == 404
+    for invalid in ({"delta": 1}, {"delta": -21}, {"quantity": 1, "delta": -1}, {}):
+        assert customer.patch(path, json=invalid).status_code == 422
+    def operation(index):
+        if index < 8:
+            return customer.post(item_path, json=body).status_code
+        return customer.patch(path, json={"delta": -1}).status_code
+    # Start with enough items that a decrement never removes the line mid-test.
+    assert customer.patch(path, json={"quantity": 5}).status_code == 200
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(operation, range(12))) == [200] * 12
+    assert customer.get(f"{P}/cart").json()["count"] == 9
+    assert customer.patch(path, json={"delta": -20}).json()["count"] == 0

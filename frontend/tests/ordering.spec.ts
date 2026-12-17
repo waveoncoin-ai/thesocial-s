@@ -24,7 +24,9 @@ for (const path of ["/shops", "/shops/chaat-club"]) {
       await plus.tap();
       await firstRequest;
       await expect(page.locator(".cart-badge")).toHaveText("1");
-      await plus.tap();
+      await expect(page.getByRole("group", { name: "Quantity for Dahi Papdi Chaat" })).toContainText("1");
+      await page.getByRole("button", { name: "Increase Dahi Papdi Chaat quantity" }).tap();
+      await expect(page.getByRole("group", { name: "Quantity for Dahi Papdi Chaat" })).toContainText("2");
       await expect(page.locator(".cart-badge")).toHaveText("2");
       expect(requests).toBe(1);
 
@@ -33,7 +35,7 @@ for (const path of ["/shops", "/shops/chaat-club"]) {
       await cartLink.tap();
       await expect(page.getByText("Dahi Papdi Chaat", { exact: true })).toBeVisible();
       await expect(page.locator(".stepper")).toContainText("2");
-      await expect(page.getByRole("button", { name: "Decrease Dahi Papdi Chaat quantity" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Decrease Dahi Papdi Chaat quantity" })).toBeEnabled();
       // The cart preview can show checkout, but the checkout screen itself waits
       // for the real server quantities before allowing an order to be placed.
 
@@ -103,11 +105,13 @@ test("closes the customization sheet and previews extras before saving", async (
     await expect(page.locator(".cart-badge")).toHaveText("1");
     await page.getByRole("link", { name: /View cart/ }).tap();
     await expect(page.getByText("Make it large", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Checkout Ember & Crust" }).tap();
     await expect(page.getByText("Saving your cart…")).toBeVisible();
     const confirmed = page.waitForResponse(response => response.url().endsWith("/cart/items") && response.ok());
     gate.resolve();
     await confirmed;
-    await expect(page.getByRole("link", { name: "Checkout Ember & Crust" })).toBeVisible();
+    await expect(page.getByText("Saving your cart…")).toHaveCount(0);
+    await page.goBack();
     await expect(page.getByText("Make it large", { exact: true })).toBeVisible();
   } finally {
     gate.resolve();
@@ -167,12 +171,14 @@ test("guest orders from two kitchens and follows shop updates", async ({ page, b
   await page.goto("/shops/ember-pizza");
   await page.getByRole("button", { name: "Add Smoked Paneer Pizza" }).click();
   await page.getByLabel("Make it large").check();
+  const firstSaved = page.waitForResponse(r => r.url().endsWith("/cart/items") && r.ok());
   await page.getByRole("dialog", { name: "Smoked Paneer Pizza" }).getByRole("button", { name: "ADD", exact: true }).click();
-  await expect(page.getByText("Smoked Paneer Pizza added to your cart.")).toBeVisible();
+  await expect(page.locator(".cart-badge")).toHaveText("1");
+  await firstSaved;
 
   await page.goto("/shops/chaat-club");
   await page.getByRole("button", { name: "Add Dahi Papdi Chaat" }).click();
-  await expect(page.getByText("Dahi Papdi Chaat added to your cart.")).toBeVisible();
+  await expect(page.locator(".cart-badge")).toHaveText("2");
   await page.getByRole("link", { name: /View cart/ }).click();
   await expect(page.getByRole("heading", { name: "The Chaat Club cart" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Ember & Crust" })).toHaveCount(0);
@@ -218,8 +224,8 @@ test("guest orders from two kitchens and follows shop updates", async ({ page, b
     await expect(ticket).toBeVisible();
     await expect(shop.getByText("Dahi Papdi Chaat")).toHaveCount(0);
     await expect(ticket.getByLabel("Bank transaction reference")).toHaveCount(0);
-    await ticket.getByRole("button", { name: "Confirm UPI received" }).click();
-    await ticket.getByRole("button", { name: "Accept order" }).click();
+    await ticket.getByRole("button", { name: "Confirm UPI & accept order" }).click();
+    await expect(ticket.getByRole("button", { name: "Accept order" })).toHaveCount(0);
     await expect(ticket.getByRole("button", { name: "Start preparing" })).toHaveCount(0);
     await expect(page.locator(".track-card").getByText("Accepted", { exact: true })).toBeVisible();
     await ticket.getByRole("button", { name: "Mark ready" }).click();
@@ -245,8 +251,8 @@ test("guest orders from two kitchens and follows shop updates", async ({ page, b
     const ticket = admin.locator(".ticket").filter({ hasText: "Dahi Papdi Chaat" }).first();
     await expect(ticket).toBeVisible();
     await expect(ticket.getByLabel("Bank transaction reference")).toHaveCount(0);
-    await ticket.getByRole("button", { name: "Confirm UPI received" }).click();
-    await ticket.getByRole("button", { name: "Accept order" }).click();
+    await ticket.getByRole("button", { name: "Confirm UPI & accept order" }).click();
+    await expect(ticket.getByRole("button", { name: "Accept order" })).toHaveCount(0);
     await ticket.getByRole("button", { name: "Mark ready" }).click();
     await expect(page.getByText("Ready for pickup")).toBeVisible();
     const pickup = await page.getByLabel("Collection code").locator("strong").innerText();
@@ -323,4 +329,48 @@ test("PWA manifest and offline page work without caching checkout", async ({ pag
   await context.setOffline(true);
   await page.goto("/checkout");
   await expect(page.getByRole("heading", { name: "You’re offline" })).toBeVisible();
+});
+
+
+test("quantity controls can undo an unsaved add and re-add during removal", async ({ page }) => {
+  const addGate = Promise.withResolvers<void>();
+  const removeGate = Promise.withResolvers<void>();
+  let adds = 0;
+  await page.route("**/api/v1/cart/items", async route => {
+    if (++adds === 1) await addGate.promise;
+    await route.continue();
+  });
+  await page.route("**/api/v1/cart/items/*", async route => {
+    if (route.request().method() === "PATCH") await removeGate.promise;
+    await route.continue();
+  });
+  const add = page.getByRole("button", { name: "Add Dahi Papdi Chaat" });
+  const quantity = page.getByRole("group", { name: "Quantity for Dahi Papdi Chaat" });
+  try {
+    await page.goto("/shops/chaat-club");
+    const requested = page.waitForRequest("**/api/v1/cart/items");
+    await add.tap();
+    await requested;
+    await expect(quantity).toContainText("1");
+    await page.getByRole("button", { name: "Increase Dahi Papdi Chaat quantity" }).tap();
+    await expect(quantity).toContainText("2");
+    await page.getByRole("button", { name: "Decrease Dahi Papdi Chaat quantity" }).tap();
+    await expect(quantity).toContainText("1");
+    await page.getByRole("button", { name: "Decrease Dahi Papdi Chaat quantity" }).tap();
+    await expect(add).toBeVisible();
+    await expect(page.locator(".cart-badge")).toHaveCount(0);
+    const removing = page.waitForRequest(request => request.method() === "PATCH" && request.url().includes("/cart/items/"));
+    addGate.resolve();
+    await removing;
+    await expect(add).toBeVisible();
+    await add.tap();
+    await expect(quantity).toContainText("1");
+    const finalWrite = page.waitForResponse(response => response.url().endsWith("/cart/items") && response.ok());
+    removeGate.resolve();
+    await finalWrite;
+    await expect(quantity).toContainText("1");
+    await page.reload();
+    await expect(quantity).toContainText("1");
+    expect((await (await page.request.get("/api/v1/cart")).json()).count).toBe(1);
+  } finally { addGate.resolve(); removeGate.resolve(); }
 });

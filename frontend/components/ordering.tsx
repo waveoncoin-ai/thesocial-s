@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, formatIndianPhone, indianDigits, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
 import { useCart, useUpdateCartQuantity, useUser } from "@/lib/queries";
-import { useCartClient } from "./cart-provider";
+import { broadcastCartChange, useCartClient } from "./cart-provider";
 import { Checkbox } from "./liquid-glass/controls/Checkbox";
 import { GlassInput, GlassInputError } from "./liquid-glass/glass-input";
 import { followGlass } from "./liquid-glass/glass-layer";
@@ -56,7 +56,6 @@ export function CartScreen({ shopId }: { shopId?: string }) {
               </div>
               {group.items.map(line => {
                 const productPhoto = line.photo_url ?? shopMenu?.products.find(p => p.id === line.product_id)?.photo_url;
-                const pendingLine = line.id.startsWith("pending-");
                 return (
                   <div className="cart-line" key={line.id}>
                     <div className="cart-item-left">
@@ -77,13 +76,13 @@ export function CartScreen({ shopId }: { shopId?: string }) {
                     </div>
                     <div className="cart-item-right">
                       <div className="stepper" aria-label={`Quantity for ${line.name}`}>
-                        <button type="button" onClick={() => update.mutate(line.id, line.quantity - 1)} disabled={pendingLine}
+                        <button type="button" onClick={() => update.mutate(group.shop, line, -1)}
                           aria-label={line.quantity === 1 ? `Remove ${line.name}` : `Decrease ${line.name} quantity`}>
                           <Minus size={15} />
                         </button>
                         <span>{line.quantity}</span>
-                        <button type="button" disabled={pendingLine || !line.available || line.quantity >= 20}
-                          onClick={() => update.mutate(line.id, line.quantity + 1)} aria-label={`Increase ${line.name} quantity`}><Plus size={15} /></button>
+                        <button type="button" disabled={!line.available || line.quantity >= 20}
+                          onClick={() => update.mutate(group.shop, line, 1)} aria-label={`Increase ${line.name} quantity`}><Plus size={15} /></button>
                       </div>
                     </div>
                   </div>
@@ -99,7 +98,6 @@ export function CartScreen({ shopId }: { shopId?: string }) {
           );
         })}
       </div>
-      {update.error && <Problem message={update.error} />}
     </>}
   </>;
 }
@@ -324,6 +322,7 @@ export function Checkout({ shopId }: { shopId?: string }) {
     onError: () => { void cart.refetch(); },
     onSuccess: (order, { method }) => {
       client.setQueryData(["order", order.id], order);
+      broadcastCartChange();
       void cartClient.invalidateQueries({ queryKey: ["cart"] });
       void client.invalidateQueries({ queryKey: ["orders"] });
       if (method === "upi" && order.shops.some(shop => shop.payment_status === "pending")) {

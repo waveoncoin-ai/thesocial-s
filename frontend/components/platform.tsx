@@ -5,7 +5,7 @@ import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { Store } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePwaInstall } from "@/lib/pwa";
 import { themeWallpaper } from "@/lib/festival-wallpapers";
 import { isStaffRole, roleHomePath, type StaffRole } from "@/lib/staff-routes";
@@ -108,7 +108,13 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
     else if (path === "/offers") screen = <Offers data={data} />;
     else screen = <Empty title="That page isn't here" body="Return to the food court to keep browsing." icon={<Store />} href="/" action="Back to home" />;
   }
-  return <div className={`app-shell ${isAdmin ? "admin-shell" : ""}`} style={!isAdmin && store.data ? screenTheme(store.data.theme) : undefined}
+  const palette = store.data?.theme;
+  const appearance = palette ? {
+    ...(!isAdmin ? screenTheme(palette) : {}),
+    "--notification-fill": palette.tokens.primary,
+    "--notification-ink": palette.tokens["primary-foreground"],
+  } as CSSProperties : undefined;
+  return <div className={`app-shell ${isAdmin ? "admin-shell" : ""}`} style={appearance}
     data-glass-palette=""
     data-festival-wallpaper={!isAdmin && store.data ? themeWallpaper(store.data.theme) ?? undefined : undefined}
     data-theme-colours={!isAdmin && store.data && store.data.theme.id !== "default" ? "" : undefined}

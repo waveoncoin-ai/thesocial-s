@@ -94,13 +94,13 @@ def craving_json(craving: Craving) -> dict:
 
 
 def cart_for(
-    db: Session, request: Request, response: Response, create: bool = False
+    db: Session, request: Request, response: Response, create: bool = False, *, lock: bool = False
 ) -> Cart | None:
     token = request.cookies.get(CART, "")
     cart = None
     if token:
         cart_id = digest(token)
-        cart = db.get(Cart, cart_id, with_for_update=create)
+        cart = db.get(Cart, cart_id, with_for_update=create or lock)
     if not cart and create:
         token = secrets.token_urlsafe(32)
         cart = Cart(id=digest(token), items=[])
@@ -204,6 +204,7 @@ def quote(db: Session, cart: Cart | None, *, shop_id: str | None = None) -> dict
         line = item | {
             "name": product.name,
             "options": options,
+            "option_ids": item["options"],
             "unit_price": unit_price,
             "total": unit_price * item["quantity"],
             "available": available,

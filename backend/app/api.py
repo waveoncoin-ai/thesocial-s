@@ -5,7 +5,7 @@ from datetime import UTC, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
-from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_validator
+from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_validator, model_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
@@ -122,7 +122,14 @@ class AddInput(BaseModel):
 
 
 class QuantityInput(BaseModel):
-    quantity: int = Field(ge=0, le=20)
+    quantity: int | None = Field(default=None, ge=0, le=20)
+    delta: int | None = Field(default=None, ge=-20, le=-1)
+
+    @model_validator(mode="after")
+    def one_quantity_change(self):
+        if (self.quantity is None) == (self.delta is None):
+            raise ValueError("Provide either quantity or delta.")
+        return self
 
 
 class OrderInput(BaseModel):
@@ -654,14 +661,21 @@ def add_item(body: AddInput, request: Request, response: Response, db: DB):
 
 @api.patch("/cart/items/{line_id}")
 def update_item(line_id: str, body: QuantityInput, request: Request, response: Response, db: DB):
-    cart = cart_for(db, request, response, create=False)
-    if not cart or not any(line["id"] == line_id for line in cart.items):
+    # Serialize updates with additions and checkout using the same cart row lock.
+    cart = cart_for(db, request, response, lock=True)
+    item = next((line for line in cart.items if line["id"] == line_id), None) if cart else None
+    if not item:
         raise HTTPException(404, "This item is no longer in your cart.")
-    cart.items = [
-        line | {"quantity": body.quantity} if line["id"] == line_id else line
-        for line in cart.items
-        if line["id"] != line_id or body.quantity
-    ]
+    quantity = body.quantity if body.quantity is not None else max(0, item["quantity"] + body.delta)
+    if quantity > item["quantity"]:
+        # Legacy absolute quantity increases must also validate live stock and options.
+        add_line(db, cart, item["product_id"], quantity - item["quantity"], item["options"], item["note"])
+    else:
+        cart.items = [
+            line | {"quantity": quantity} if line["id"] == line_id else line
+            for line in cart.items
+            if line["id"] != line_id or quantity
+        ]
     db.commit()
     return quote(db, cart)
 

@@ -176,6 +176,13 @@ test("vendor and customer receive live alerts with the Social sound", async ({ p
     const vendor = await vendorContext.newPage();
     await observeSound(vendor);
     await observeSound(page);
+    await page.route("**/api/v1/storefront", async route => {
+      const upstream = await route.fetch();
+      const body = await upstream.json();
+      body.theme.tokens.primary = "#235aa4";
+      body.theme.tokens["primary-foreground"] = "#ffffff";
+      await route.fulfill({ response: upstream, json: body });
+    });
     const member = page.context().request;
     const email = "notification-flow@example.com";
     await signInCustomer(member, email);
@@ -213,15 +220,23 @@ test("vendor and customer receive live alerts with the Social sound", async ({ p
 
     await page.bringToFront();
     const ticket = `${prefix}/admin/orders/${order.shops[0].id}`;
-    expect((await vendorContext.request.post(ticket + "/confirm-upi", {
-      data: { bank_reference: randomUUID().replaceAll("-", "") },
-    })).ok()).toBeTruthy();
     let expectedSounds = await soundCount(page);
-    for (const status of ["accepted", "ready", "completed"]) {
+    const confirmed = await vendorContext.request.post(ticket + "/confirm-upi", {
+      data: { bank_reference: randomUUID().replaceAll("-", "") },
+    });
+    expect(confirmed.ok()).toBeTruthy();
+    expect((await confirmed.json()).status).toBe("accepted");
+    await expect(page.getByRole("status").filter({ hasText: /^Order accepted$/ })).toBeVisible();
+    await expect.poll(() => soundCount(page)).toBe(++expectedSounds);
+    for (const status of ["ready", "completed"]) {
       const update = await vendorContext.request.patch(ticket, { data: { status, pickup_code: order.pickup_code } });
       expect(update.ok()).toBeTruthy();
-      if (status === "accepted") await expect(page.getByRole("status").filter({ hasText: /^Order accepted$/ })).toBeVisible();
-      if (status === "ready") await expect(page.getByText("Your order is ready", { exact: true })).toBeVisible();
+      if (status === "ready") {
+        const readyToast = page.locator("[data-glass-toast]").filter({ hasText: "Your order is ready" });
+        await expect(readyToast).toBeVisible();
+        await expect(readyToast).toHaveCSS("background-color", "rgb(35, 90, 164)");
+        await expect(readyToast).toHaveCSS("color", "rgb(255, 255, 255)");
+      }
       expectedSounds += 1;
       await expect.poll(() => soundCount(page)).toBe(expectedSounds);
     }

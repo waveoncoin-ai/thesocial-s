@@ -1,9 +1,8 @@
 "use client";
 
-import { notifyManager, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
-import { useCartClient } from "@/components/cart-provider";
+import { notifyManager, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import { broadcastCartChange, useCartClient } from "@/components/cart-provider";
 import { toast } from "@/components/liquid-glass/glass-toast";
 import { api, ApiError, cartRequest, type Cart, type CartGroup, type Directory, type Line, type Menu, type Product, type Shop, type Storefront, type User } from "./api";
 
@@ -12,27 +11,18 @@ const pendingAddsKey = ["cart-pending-adds"] as const;
 const syncingLinesKey = ["cart-syncing-lines"] as const;
 
 type AddItem = { shop: Shop; product: Product; options: string[]; note: string };
-type PendingAdd = { shop: Shop; line: Line };
+type PendingChange = { shop: Shop; line: Line; delta: number; key: string };
 type PreviewGroup = CartGroup & { saving?: boolean };
-type CartSyncState = {
-  desired: Map<string, number>;
-  inFlight: Set<string>;
-};
-const syncStates = new WeakMap<QueryClient, CartSyncState>();
-const noPendingAdds: PendingAdd[] = [];
+const activeQueues = new WeakSet<QueryClient>();
+const noPendingAdds: PendingChange[] = [];
 let nextPendingLine = 0;
 
-function getSyncState(client: QueryClient): CartSyncState {
-  let state = syncStates.get(client);
-  if (!state) {
-    state = { desired: new Map(), inFlight: new Set() };
-    syncStates.set(client, state);
-  }
-  return state;
+function selectionKey(line: Line) {
+  return JSON.stringify([line.product_id, [...(line.option_ids ?? line.options.map(option => option.id))].sort(), line.note]);
 }
 
-function sameOptions(a: Line["options"], b: Line["options"]) {
-  return a.length === b.length && a.every(option => b.some(selected => selected.id === option.id));
+function cartLines(cart: Cart | undefined) {
+  return cart?.groups.flatMap(group => group.items) ?? [];
 }
 
 function recomputeCart(groups: PreviewGroup[]): Cart & { groups: PreviewGroup[] } {
@@ -75,58 +65,92 @@ function recomputeCart(groups: PreviewGroup[]): Cart & { groups: PreviewGroup[] 
   };
 }
 
-function applyQuantityChange(cart: Cart | undefined, lineId: string, quantity: number): Cart | undefined {
-  if (!cart) return cart;
-  const groups = cart.groups.map(group => {
-    let touched = false;
-    const items = group.items.flatMap(item => {
-      if (item.id !== lineId) return [item];
-      touched = true;
-      if (quantity <= 0) return [];
-      return [{ ...item, quantity, total: item.unit_price * quantity }];
-    });
-    return touched ? { ...group, items } : group;
-  });
-  return recomputeCart(groups);
-}
-
-function mergeServerCart(serverCart: Cart, sync: CartSyncState): Cart {
-  let merged: Cart | undefined = serverCart;
-  for (const [lineId, quantity] of sync.desired.entries()) {
-    merged = applyQuantityChange(merged, lineId, quantity);
-  }
-  return merged ?? serverCart;
-}
-
-function cartPreview(cart: Cart | undefined, pending: PendingAdd[]): { groups: PreviewGroup[]; count: number } | undefined {
+function cartPreview(cart: Cart | undefined, pending: PendingChange[]): Cart | undefined {
   if (!pending.length) return cart;
-
   const groups = new Map<string, PreviewGroup>(cart?.groups.map(group => [group.shop.id, group]));
-  for (const { shop, line } of pending) {
+  for (const { shop, line, delta, key } of pending) {
+    if (!delta) continue;
     const group = groups.get(shop.id) ?? { shop, items: [], count: 0, subtotal: 0, discount: 0, total: 0, ready: true };
     const items = [...group.items];
-    const index = items.findIndex(item => item.product_id === line.product_id && item.note === line.note
-      && sameOptions(item.options, line.options));
+    const index = items.findIndex(item => selectionKey(item) === key);
     const existing = items[index];
+    const quantity = Math.max(0, Math.min(20, (existing?.quantity ?? 0) + delta));
     if (existing) {
-      const quantity = existing.quantity + 1;
-      items[index] = { ...existing, quantity, total: existing.unit_price * quantity };
-    } else {
-      items.push(line);
+      if (quantity) items[index] = { ...existing, quantity, total: existing.unit_price * quantity };
+      else items.splice(index, 1);
+    } else if (quantity) {
+      items.push({ ...line, quantity, total: line.unit_price * quantity });
     }
-    const subtotal = group.subtotal + line.total;
-    const discount = group.discount > 0 ? Math.min(subtotal, group.discount) : 0;
-    groups.set(shop.id, {
-      ...group,
-      items,
-      count: group.count + 1,
-      subtotal,
-      discount,
-      total: Math.max(0, subtotal - discount),
-      saving: true,
-    });
+    groups.set(shop.id, { ...group, items, saving: true });
   }
   return recomputeCart([...groups.values()]);
+}
+
+function pendingChanges(client: QueryClient) {
+  return client.getQueryData<PendingChange[]>(pendingAddsKey) ?? noPendingAdds;
+}
+
+async function flushCart(client: QueryClient) {
+  if (activeQueues.has(client)) return;
+  activeQueues.add(client);
+  client.setQueryData(syncingLinesKey, 1);
+  try {
+    while (pendingChanges(client).length) {
+      const change = pendingChanges(client)[0];
+      const sent = change.delta;
+      if (!sent) {
+        client.setQueryData<PendingChange[]>(pendingAddsKey, pending => pending?.filter(item => item.key !== change.key));
+        continue;
+      }
+      try {
+        const existing = cartLines(client.getQueryData<Cart>(cartKey)).find(line => selectionKey(line) === change.key);
+        const serverCart = sent > 0
+          ? await cartRequest("/cart/items", "POST", { product_id: change.line.product_id, quantity: sent,
+              options: change.line.option_ids ?? change.line.options.map(option => option.id), note: change.line.note })
+          : existing ? await cartRequest(`/cart/items/${encodeURIComponent(existing.id)}`, "PATCH", { delta: sent })
+            : await cartRequest("/cart");
+        // Acknowledging an older request must not erase taps made while it was in flight.
+        notifyManager.batch(() => {
+          client.setQueryData(cartKey, serverCart);
+          client.setQueryData<PendingChange[]>(pendingAddsKey, pending => pending?.flatMap(item => {
+            if (item.key !== change.key) return [item];
+            const delta = item.delta - sent;
+            return delta ? [{ ...item, delta }] : [];
+          }));
+        });
+        broadcastCartChange();
+      } catch (error) {
+        // Never retry a non-idempotent add after a lost response. Read the actual cart,
+        // discard this selection's unsaved changes, and leave other selections queued.
+        let actual: Cart | undefined;
+        try { actual = await cartRequest("/cart"); } catch { /* read again once idle */ }
+        notifyManager.batch(() => {
+          if (actual) client.setQueryData(cartKey, actual);
+          else void client.invalidateQueries({ queryKey: cartKey, refetchType: "none" });
+          client.setQueryData<PendingChange[]>(pendingAddsKey, pending => pending?.filter(item => item.key !== change.key));
+        });
+        toast.error(error instanceof Error ? error.message : "Could not update your cart. Try again.");
+      }
+    }
+  } finally {
+    activeQueues.delete(client);
+    client.setQueryData(syncingLinesKey, 0);
+  }
+}
+
+function changeCart(client: QueryClient, shop: Shop, line: Line, delta: 1 | -1) {
+  const key = selectionKey(line);
+  const pending = pendingChanges(client);
+  const current = cartPreview(client.getQueryData<Cart>(cartKey), pending);
+  const quantity = cartLines(current).find(item => selectionKey(item) === key)?.quantity ?? 0;
+  if (delta > 0 && (quantity >= 20 || !line.available)) return;
+  if (delta < 0 && quantity === 0) return;
+  void client.cancelQueries({ queryKey: cartKey });
+  const previous = pending.find(item => item.key === key);
+  client.setQueryData<PendingChange[]>(pendingAddsKey, previous
+    ? pending.map(item => item.key === key ? { ...item, delta: item.delta + delta } : item)
+    : [...pending, { shop, line, delta, key }]);
+  void flushCart(client);
 }
 
 export function useStorefront() {
@@ -180,8 +204,8 @@ export function useCart() {
     queryFn: () => 0,
     enabled: false,
   }, client);
-  const isAdding = pending.length > 0;
-  const isSyncing = syncingCount > 0;
+  const isAdding = pending.some(change => change.delta > 0);
+  const isSyncing = syncingCount > 0 || pending.length > 0;
   const cart = useQuery({
     queryKey: cartKey,
     queryFn: () => cartRequest("/cart"),
@@ -212,111 +236,23 @@ export function useUser() {
 
 export function useAddItem() {
   const client = useCartClient();
-  const router = useRouter();
-  const removePending = (id: string) => {
-    client.setQueryData<PendingAdd[]>(pendingAddsKey, pending => pending?.filter(add => add.line.id !== id));
-  };
-  return useMutation({
-    scope: { id: "cart" },
-    networkMode: "always",
-    mutationFn: ({ product, options, note }: AddItem) =>
-      cartRequest("/cart/items", "POST", { product_id: product.id, options, note }),
-    onMutate: ({ shop, product, options, note }) => {
-      void client.cancelQueries({ queryKey: cartKey });
-      const selected = product.options.filter(option => options.includes(option.id));
-      const price = product.price + selected.reduce((sum, option) => sum + option.price, 0);
-      const id = `pending-${++nextPendingLine}`;
-      const line: Line = {
-        id, product_id: product.id, name: product.name, quantity: 1, note: note.trim(), options: selected,
-        unit_price: price, total: price, available: true, photo_url: product.photo_url,
-      };
-      const cartData = client.getQueryData<Cart>(cartKey);
-      const existingQty = (cartData?.groups ?? [])
-        .filter(group => group.shop.id === shop.id)
-        .flatMap(group => group.items)
-        .filter(item => item.product_id === product.id)
-        .reduce((sum, item) => sum + item.quantity, 0);
-      const pendingQty = (client.getQueryData<PendingAdd[]>(pendingAddsKey) ?? [])
-        .filter(add => add.shop.id === shop.id && add.line.product_id === product.id)
-        .length;
-      const totalForDish = existingQty + pendingQty + 1;
-      client.setQueryData<PendingAdd[]>(pendingAddsKey, pending => [...(pending ?? []), { shop, line }]);
-      toast.success(
-        totalForDish > 1 ? `${product.name} added to cart (${totalForDish}×)` : `${product.name} added to cart`,
-        {
-          id: "cart-added",
-          description: `${shop.name} · Stand ${shop.stall}`,
-          duration: 2400,
-          action: {
-            label: "View cart",
-            onAction: () => router.push(`/cart?shop=${encodeURIComponent(shop.id)}`),
-          },
-        },
-      );
-      return id;
-    },
-    onSuccess: (cart, _, id) => {
-      const sync = getSyncState(client);
-      notifyManager.batch(() => {
-        client.setQueryData(cartKey, mergeServerCart(cart, sync));
-        removePending(id);
-      });
-    },
-    onError: (error, _, id) => {
-      notifyManager.batch(() => {
-        // A dropped response can hide a successful write. Re-read after the pending adds drain.
-        void client.invalidateQueries({ queryKey: cartKey, refetchType: "none" });
-        if (id) removePending(id);
-      });
-      toast.dismiss("cart-added");
-      toast.error(error.message);
-    },
-  }, client);
+  const mutate = useCallback(({ shop, product, options, note }: AddItem) => {
+    const selected = product.options.filter(option => options.includes(option.id));
+    const price = product.price + selected.reduce((sum, option) => sum + option.price, 0);
+    const line: Line = {
+      id: `pending-${++nextPendingLine}`, product_id: product.id, name: product.name,
+      quantity: 1, note: note.trim(), options: selected, option_ids: selected.map(option => option.id),
+      unit_price: price, total: price, available: shop.accepting && product.available, photo_url: product.photo_url,
+    };
+    changeCart(client, shop, line, 1);
+  }, [client]);
+  return { mutate };
 }
 
 export function useUpdateCartQuantity() {
   const client = useCartClient();
-  const [error, setError] = useState<string | null>(null);
-
-  const flushLine = useCallback(async (lineId: string) => {
-    const sync = getSyncState(client);
-    if (sync.inFlight.has(lineId)) return;
-    sync.inFlight.add(lineId);
-    client.setQueryData<number>(syncingLinesKey, sync.inFlight.size);
-    try {
-      while (sync.desired.has(lineId)) {
-        const targetQuantity = sync.desired.get(lineId)!;
-        const serverCart = await cartRequest(`/cart/items/${encodeURIComponent(lineId)}`, "PATCH", {
-          quantity: targetQuantity,
-        });
-        if (sync.desired.get(lineId) !== targetQuantity) {
-          continue;
-        }
-        sync.desired.delete(lineId);
-        client.setQueryData(cartKey, mergeServerCart(serverCart, sync));
-        break;
-      }
-    } catch (err) {
-      sync.desired.delete(lineId);
-      void client.invalidateQueries({ queryKey: cartKey });
-      const message = err instanceof Error ? err.message : "Could not update quantity.";
-      setError(message);
-      toast.error(message);
-    } finally {
-      sync.inFlight.delete(lineId);
-      client.setQueryData<number>(syncingLinesKey, sync.inFlight.size);
-    }
+  const mutate = useCallback((shop: Shop, line: Line, delta: 1 | -1) => {
+    changeCart(client, shop, line, delta);
   }, [client]);
-
-  const mutate = useCallback((id: string, rawQuantity: number) => {
-    if (id.startsWith("pending-")) return;
-    const quantity = Math.max(0, Math.min(20, rawQuantity));
-    const sync = getSyncState(client);
-    sync.desired.set(id, quantity);
-    setError(null);
-    client.setQueryData<Cart>(cartKey, current => applyQuantityChange(current, id, quantity));
-    void flushLine(id);
-  }, [client, flushLine]);
-
-  return { mutate, error };
+  return { mutate };
 }

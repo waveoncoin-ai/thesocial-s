@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.main import app
-from app.models import SecurityEvent, ShopOrder
+from app.models import OrderEvent, OrderNotification, SecurityEvent, ShopOrder
 
 P = "/api/v1"
 
@@ -96,7 +96,9 @@ def test_upi_checkout_locks_each_shop_amount_and_requires_payment_confirmation(c
         assert kitchen.patch(order_path, json={"status": "accepted"}).status_code == 409
         assert customer.post(confirm, json=receipt).status_code == 403
         assert other.post(confirm, json=receipt).status_code == 404
-        assert kitchen.post(confirm, json=receipt).json()["payment_status"] == "confirmed"
+        confirmed = kitchen.post(confirm, json=receipt).json()
+        assert confirmed["payment_status"] == "confirmed" and confirmed["status"] == "accepted"
+        assert customer.get(f"{P}/orders/{order['id']}").json()["shops"][0]["status"] == "accepted"
         assert kitchen.post(confirm, json=receipt).status_code == 200
         assert kitchen.post(confirm, json={"bank_reference": "fixture999999"}).status_code == 409
         assert customer.get(upi["qr_url"]).status_code == 404
@@ -118,4 +120,9 @@ def test_upi_checkout_locks_each_shop_amount_and_requires_payment_confirmation(c
                 SecurityEvent.action == "upi_payment_confirmed", SecurityEvent.resource_id == ticket.id,
             )).all()
             assert len(events) == 1 and events[0].actor_id == ticket.upi_confirmed_by
+            assert ticket.status == "accepted"
+            accepted_events = db.scalars(select(OrderEvent).where(OrderEvent.shop_order_id == ticket.id, OrderEvent.to_status == "accepted")).all()
+            assert len(accepted_events) == 1 and accepted_events[0].actor_id == ticket.upi_confirmed_by
+            notices = db.scalars(select(OrderNotification).where(OrderNotification.shop_order_id == ticket.id, OrderNotification.kind == "accepted")).all()
+            assert len(notices) == 1
         assert customer.get(f"{P}/orders/{second_order['id']}").json()["paid_at"] is not None

@@ -107,8 +107,8 @@ test("shop order cards show dish photos, quantities, and ordered prices on a pho
   await page.reload();
   await expect(line.getByRole("img", { name: "No dish photo" })).toBeVisible();
   await expect(line).toContainText("₹145");
-  await ticket.getByRole("button", { name: "Confirm UPI received" }).click();
-  await ticket.getByRole("button", { name: "Accept order" }).click();
+  await ticket.getByRole("button", { name: "Confirm UPI & accept order" }).click();
+  await expect(ticket.getByRole("button", { name: "Accept order" })).toHaveCount(0);
   await expect(ticket.getByRole("button", { name: "Mark ready" })).toBeVisible();
 
   await page.getByRole("button", { name: "Shop", exact: true }).click();

@@ -1,12 +1,12 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Sandwich, ChevronRight, CookingPot, CupSoda, IceCreamBowl, Layers3, Leaf, Pizza, Plus, Search as SearchIcon, Star, Store, Tag, Utensils, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Sandwich, ChevronRight, CookingPot, CupSoda, IceCreamBowl, Layers3, Leaf, Pizza, Plus, Minus, Search as SearchIcon, Star, Store, Tag, Utensils, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, rupees, type Craving, type Menu, type Offer, type Product, type Search, type Shop, type Storefront } from "@/lib/api";
-import { useAddItem, useCart, useDirectory, useShopMenu } from "@/lib/queries";
+import { api, rupees, type Craving, type Line, type Menu, type Offer, type Product, type Search, type Shop, type Storefront } from "@/lib/api";
+import { useAddItem, useCart, useDirectory, useShopMenu, useUpdateCartQuantity } from "@/lib/queries";
 import { navigateStorefront } from "@/lib/storefront-navigation";
 import { GlassSearch, type GlassSearchLayer } from "./liquid-glass/glass-search";
 import { Empty, FoodPhoto, PageTitle, Pending, Problem, ShopPhoto } from "./shared";
@@ -239,6 +239,28 @@ export function Home({ data }: { data: Storefront }) {
   </div>;
 }
 
+function DishQuantity({ product, shop, lines, className, add, adjust }: {
+  product: Product; shop: Shop; lines: Line[]; className: string;
+  add: () => void; adjust: (shop: Shop, line: Line, delta: 1 | -1) => void;
+}) {
+  const quantity = lines.reduce((total, line) => total + line.quantity, 0);
+  const canAdd = product.available && shop.accepting;
+  const latest = lines.at(-1);
+  if (!quantity || !latest) return <PaletteGlassButton lightweight type="button" size="sm"
+    className={className} aria-label={`Add ${product.name}`} disabled={!canAdd} onClick={add}>
+    <Plus size={18} strokeWidth={2.7} aria-hidden="true" />
+  </PaletteGlassButton>;
+  const variant = [...latest.options.map(option => option.name), latest.note].filter(Boolean).join(", ");
+  return <div className={`dish-quantity ${className}-quantity`} role="group" aria-label={`Quantity for ${product.name}`}>
+    <button type="button" aria-label={`Decrease ${product.name} quantity`} title={variant ? `Remove one: ${variant}` : undefined}
+      onClick={() => adjust(shop, latest, -1)}><Minus size={16} strokeWidth={2.4} aria-hidden="true" /></button>
+    <span aria-live="polite" aria-atomic="true">{quantity}</span>
+    <button type="button" aria-label={`Increase ${product.name} quantity`} title={variant ? `Add one: ${variant}` : undefined}
+      disabled={!canAdd || (latest.available && latest.quantity >= 20)}
+      onClick={() => latest.available ? adjust(shop, latest, 1) : add()}><Plus size={16} strokeWidth={2.4} aria-hidden="true" /></button>
+  </div>;
+}
+
 export function ShopDirectory({ data }: { data: Storefront }) {
   const params = useSearchParams();
   const query = params.get("q") ?? "";
@@ -274,7 +296,9 @@ export function ShopDirectory({ data }: { data: Storefront }) {
     category !== "All" ? `Cuisine: ${category}` : null,
     query ? `Search: “${query}”` : null,
   ].filter(Boolean).join(" · ");
+  const cart = useCart();
   const add = useAddItem();
+  const adjust = useUpdateCartQuantity();
   const [inspecting, setInspecting] = useState<{ product: Product; shop: Shop; showNote?: boolean } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const inspectedMenu = inspecting ? directory.data?.menus[inspecting.shop.id] : undefined;
@@ -350,17 +374,9 @@ export function ShopDirectory({ data }: { data: Storefront }) {
                                 <FoodPhoto food={shop.photo} className="kitchen-dish-fallback" />
                               )}
                             </button>
-                            <PaletteGlassButton
-                              lightweight
-                              type="button"
-                              size="sm"
-                              className="kitchen-dish-add"
-                              aria-label={`Add ${product.name}`}
-                              disabled={!shop.accepting || !product.available}
-                              onClick={() => product.options.length ? setInspecting({ product, shop }) : void addProduct(shop, product)}
-                            >
-                              <Plus size={18} strokeWidth={2.7} aria-hidden="true" />
-                            </PaletteGlassButton>
+                            <DishQuantity product={product} shop={shop} className="kitchen-dish-add"
+                              lines={cart.preview?.groups.find(group => group.shop.id === shop.id)?.items.filter(line => line.product_id === product.id) ?? []}
+                              add={() => product.options.length ? setInspecting({ product, shop }) : addProduct(shop, product)} adjust={adjust.mutate} />
                           </div>
                           <div className="kitchen-dish-title-row">
                             <span className="diet-mark veg" title="Vegetarian" aria-hidden="true">
@@ -395,7 +411,7 @@ export function ShopDirectory({ data }: { data: Storefront }) {
         shopPhoto={inspectedMenu.shop.photo}
         canOrder={inspectedMenu.shop.accepting && inspectedProduct.available}
         initialShowNote={inspecting.showNote}
-        pending={add.isPending && add.variables.product.id === inspecting.product.id}
+        pending={false}
         close={() => setInspecting(null)}
         submit={(product, options, note) => addProduct(inspectedMenu.shop, product, options, note)}
       />
@@ -468,6 +484,7 @@ export function ShopMenu({ id }: { id: string }) {
   const menu = useShopMenu(id);
   const cart = useCart();
   const add = useAddItem();
+  const adjust = useUpdateCartQuantity();
 
   if (menu.isPending) return <Pending label="Loading the menu…" />;
   if (menu.error) return <Problem message={menu.error.message} retry={() => menu.refetch()} />;
@@ -538,17 +555,9 @@ export function ShopMenu({ id }: { id: string }) {
                     )}
                   </button>
                   {!canAdd && <span className="menu-card-unavail">{shop.accepting ? "Sold out" : "Closed"}</span>}
-                  <PaletteGlassButton
-                    lightweight
-                    type="button"
-                    size="sm"
-                    className="menu-card-add"
-                    disabled={!canAdd}
-                    aria-label={`Add ${product.name}`}
-                    onClick={() => product.options.length ? setInspecting({ product }) : void addProduct(product)}
-                  >
-                    <Plus size={18} strokeWidth={2.7} aria-hidden="true" />
-                  </PaletteGlassButton>
+                  <DishQuantity product={product} shop={shop} className="menu-card-add"
+                    lines={shopCart?.items.filter(line => line.product_id === product.id) ?? []}
+                    add={() => product.options.length ? setInspecting({ product }) : addProduct(product)} adjust={adjust.mutate} />
                 </div>
                 <div className="kitchen-dish-title-row">
                   <span className="diet-mark veg" title="Vegetarian" aria-hidden="true">
@@ -587,7 +596,7 @@ export function ShopMenu({ id }: { id: string }) {
         shopPhoto={shop.photo}
         canOrder={shop.accepting && inspectedProduct.available}
         initialShowNote={inspecting.showNote}
-        pending={add.isPending && add.variables.product.id === inspecting.product.id}
+        pending={false}
         close={() => setInspecting(null)}
         submit={addProduct}
       />
