@@ -249,7 +249,7 @@ export function ShopDirectory({ data }: { data: Storefront }) {
   const directory = useDirectory();
   const search = useQuery({
     queryKey: ["search", query, category, veg],
-    queryFn: () => api<Search>(`/search?${new URLSearchParams({ q: query, category: category === "All" ? "" : category, veg: String(veg) })}`),
+    queryFn: ({ signal }) => api<Search>(`/search?${new URLSearchParams({ q: query, category: category === "All" ? "" : category, veg: String(veg) })}`, "GET", undefined, signal),
     enabled: hasFilters,
     staleTime: 30_000,
     placeholderData: keepPreviousData,
@@ -282,6 +282,8 @@ export function ShopDirectory({ data }: { data: Storefront }) {
   const add = useAddItem();
   const [inspecting, setInspecting] = useState<{ product: Product; shop: Shop; showNote?: boolean } | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const inspectedMenu = inspecting ? directory.data?.menus[inspecting.shop.id] : undefined;
+  const inspectedProduct = inspectedMenu?.products.find(product => product.id === inspecting?.product.id);
 
   function addProduct(shop: Shop, product: Product, options: string[] = [], note = "") {
     setInspecting(current => current?.product.id === product.id ? null : current);
@@ -393,15 +395,15 @@ export function ShopDirectory({ data }: { data: Storefront }) {
           })}
         </section>
       : <Empty icon={<SearchIcon />} title="No matches" body="Try a different dish, cuisine or shop name." href="/shops" action="Clear filters" />)}
-    {inspecting && (
+    {inspecting && inspectedMenu && inspectedProduct && (
       <FoodDetailSheet
-        product={inspecting.product}
-        shopPhoto={inspecting.shop.photo}
-        canOrder={inspecting.shop.accepting && inspecting.product.available}
+        product={inspectedProduct}
+        shopPhoto={inspectedMenu.shop.photo}
+        canOrder={inspectedMenu.shop.accepting && inspectedProduct.available}
         initialShowNote={inspecting.showNote}
         pending={add.isPending && add.variables.product.id === inspecting.product.id}
         close={() => setInspecting(null)}
-        submit={(product, options, note) => addProduct(inspecting.shop, product, options, note)}
+        submit={(product, options, note) => addProduct(inspectedMenu.shop, product, options, note)}
       />
     )}
   </>;
@@ -479,8 +481,10 @@ export function ShopMenu({ id }: { id: string }) {
   const shopCart = cart.preview?.groups.find(group => group.shop.id === shop.id);
   const shopCartHref = `/cart?shop=${encodeURIComponent(shop.id)}`;
   const groups = [...new Set(products.map(product => product.category))];
+  const activeCategory = groups.includes(category) ? category : "All";
+  const inspectedProduct = products.find(product => product.id === inspecting?.product.id);
   const filtered = products.filter(product =>
-    (category === "All" || product.category === category)
+    (activeCategory === "All" || product.category === activeCategory)
     && `${product.name} ${product.description}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const tables = ["Menu", "Offers", "About"];
   function addProduct(product: Product, options: string[] = [], note = "") {
@@ -518,7 +522,7 @@ export function ShopMenu({ id }: { id: string }) {
           setInspecting({ product });
         }}
       />
-      <div className="chip-rail" aria-label="Menu categories">{["All", ...groups].map(name => <button key={name} type="button" aria-pressed={category === name} className={category === name ? "chip active" : "chip"} onClick={() => setCategory(name)}>{name}</button>)}</div>
+      <div className="chip-rail" aria-label="Menu categories">{["All", ...groups].map(name => <button key={name} type="button" aria-pressed={activeCategory === name} className={activeCategory === name ? "chip active" : "chip"} onClick={() => setCategory(name)}>{name}</button>)}</div>
       {groups.map(group => {
         const items = filtered.filter(product => product.category === group);
         return items.length > 0 && <section key={group} className="menu-group"><SectionHeading title={group} />
@@ -584,11 +588,11 @@ export function ShopMenu({ id }: { id: string }) {
         <span>View cart <ArrowRight size={17} aria-hidden="true" /></span>
       </Link>
     </PaletteGlassButton>}
-    {inspecting && (
+    {inspecting && inspectedProduct && (
       <FoodDetailSheet
-        product={inspecting.product}
+        product={inspectedProduct}
         shopPhoto={shop.photo}
-        canOrder={shop.accepting && inspecting.product.available}
+        canOrder={shop.accepting && inspectedProduct.available}
         initialShowNote={inspecting.showNote}
         pending={add.isPending && add.variables.product.id === inspecting.product.id}
         close={() => setInspecting(null)}
@@ -652,7 +656,7 @@ function FoodDetailSheet({
             className="food-sheet-body"
             onSubmit={event => {
               event.preventDefault();
-              void submit(product, checked, note);
+              void submit(product, checked.filter(id => product.options.some(option => option.id === id)), note);
             }}
           >
             <div className="food-sheet-header">

@@ -11,6 +11,7 @@ import { Switch } from "./liquid-glass/controls/Switch";
 import { GlassButton } from "./liquid-glass/glass-button";
 import { toast } from "./liquid-glass/glass-toast";
 import { OrderAcceptedSweep } from "./order-accepted-sweep";
+import { useRealtimeConnected } from "./realtime-provider";
 import { EditorSheet, Problem } from "./shared";
 import { Button } from "./ui/button";
 
@@ -99,6 +100,7 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
   const key = useMemo(() => ["order-notifications", scope], [scope]);
   const [open, setOpen] = useState(false);
   const [live, setLive] = useState(false);
+  const websocketLive = useRealtimeConnected();
   const [sound, setSound] = useState(false);
   const [soundProblem, setSoundProblem] = useState("");
   const [skipPrompt, setSkipPrompt] = useState(true);
@@ -123,7 +125,7 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
     queryKey: key,
     queryFn: () => api<Inbox>("/notifications"),
     refetchInterval: query => open && ["queued", "sending", "accepted"].includes(query.state.data?.push_test ?? "")
-      ? 2000 : live ? false : 8000,
+      ? 2000 : websocketLive ? 60_000 : live ? false : 8000,
   });
 
   const playAlert = useCallback(async (queueIfBlocked = false) => {
@@ -189,7 +191,12 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
     };
     checkPermission();
     window.addEventListener("focus", checkPermission);
-    if (!("EventSource" in window)) return () => window.removeEventListener("focus", checkPermission);
+    return () => window.removeEventListener("focus", checkPermission);
+  }, []);
+
+  useEffect(() => {
+    if (websocketLive || !("EventSource" in window)) return;
+    setLive(false);
     const stream = new EventSource("/api/v1/notifications/stream");
     stream.addEventListener("inbox", () => {
       setLive(true);
@@ -198,9 +205,8 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
     stream.onerror = () => setLive(false);
     return () => {
       stream.close();
-      window.removeEventListener("focus", checkPermission);
     };
-  }, [client, key]);
+  }, [client, key, websocketLive]);
 
   const pushKey = inbox.data?.push_key;
   const serverSubscribed = inbox.data?.subscribed;

@@ -132,7 +132,7 @@ function cartPreview(cart: Cart | undefined, pending: PendingAdd[]): { groups: P
 export function useStorefront() {
   return useQuery({
     queryKey: ["storefront"],
-    queryFn: () => api<Storefront>("/storefront"),
+    queryFn: ({ signal }) => api<Storefront>("/storefront", "GET", undefined, signal),
     staleTime: 60_000,
     gcTime: 15 * 60_000,
     refetchInterval: 30_000,
@@ -140,8 +140,9 @@ export function useStorefront() {
   });
 }
 
-export async function fetchDirectory(client: QueryClient): Promise<Directory> {
-  const result = await api<Directory>("/shops");
+export async function fetchDirectory(client: QueryClient, signal?: AbortSignal): Promise<Directory> {
+  const result = await api<Directory>("/shops", "GET", undefined, signal);
+  signal?.throwIfAborted();
   for (const [shopId, menu] of Object.entries(result.menus)) {
     client.setQueryData(["shop", shopId], menu);
   }
@@ -152,7 +153,7 @@ export function useDirectory() {
   const client = useQueryClient();
   return useQuery({
     queryKey: ["directory"],
-    queryFn: () => fetchDirectory(client),
+    queryFn: ({ signal }) => fetchDirectory(client, signal),
     staleTime: 60_000,
     gcTime: 15 * 60_000,
   });
@@ -161,7 +162,7 @@ export function useDirectory() {
 export function useShopMenu(id: string) {
   return useQuery({
     queryKey: ["shop", id],
-    queryFn: () => api<Menu>(`/shops/${encodeURIComponent(id)}`),
+    queryFn: ({ signal }) => api<Menu>(`/shops/${encodeURIComponent(id)}`, "GET", undefined, signal),
     staleTime: 60_000,
     gcTime: 15 * 60_000,
   });

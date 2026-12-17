@@ -8,7 +8,7 @@ from PIL import Image
 
 from app.db import SessionLocal
 from app.main import app
-from app.models import ShopOrder
+from app.models import Order, ShopOrder
 from app.seed import seed
 from app.themes import PALETTES, preset_tokens, validate_tokens
 
@@ -190,6 +190,9 @@ def test_shop_checkout_scope_and_collection(customer):
     response = customer.post(f"{P}/checkout/upi", json=checkout)
     assert response.status_code == 201
     order = response.json()
+    assert len(order["pickup_code"]) == 4 and order["pickup_code"].isascii() and order["pickup_code"].isdigit()
+    with SessionLocal() as db:
+        assert db.get(Order, order["id"]).pickup_code == order["pickup_code"]
     assert [ticket["shop_id"] for ticket in order["shops"]] == ["ember-pizza"]
     assert customer.post(f"{P}/checkout/upi", json=checkout).json()["id"] == order["id"]
     assert customer.get(f"{P}/cart").json()["groups"] == [groups["chaat-club"]]
@@ -216,10 +219,13 @@ def test_shop_checkout_scope_and_collection(customer):
             == 404
         )
         assert shop.patch(path, json={"status": "preparing"}).status_code == 422
-        assert shop.post(f"{path}/confirm-upi", json={"bank_reference": "FLOW001"}).status_code == 200
+        assert shop.post(f"{path}/confirm-upi").json()["payment_status"] == "confirmed"
+        assert shop.post(f"{path}/confirm-upi", json={}).status_code == 200
         for status in ("accepted", "ready"):
             assert shop.patch(path, json={"status": status}).json()["status"] == status
-        wrong_code = "000000" if order["pickup_code"] != "000000" else "111111"
+        for invalid in ("123", "123456", "abcd", "१२३४"):
+            assert shop.patch(path, json={"status": "completed", "pickup_code": invalid}).status_code == 422
+        wrong_code = "0000" if order["pickup_code"] != "0000" else "1111"
         assert (
             shop.patch(path, json={"status": "completed", "pickup_code": wrong_code}).status_code
             == 422
@@ -251,10 +257,47 @@ def test_shop_checkout_scope_and_collection(customer):
             recent = staff.get(f"{P}/admin/analytics", params={"period": "all"}).json()["recent"]
             assert next(ticket for ticket in recent if ticket["id"] == other_ticket["id"])["status"] == "accepted"
         path = f"{P}/admin/orders/{other_ticket['id']}"
-        assert super_admin.post(f"{path}/confirm-upi", json={"bank_reference": "FLOW002"}).status_code == 200
+        assert super_admin.post(f"{path}/confirm-upi").json()["payment_status"] == "confirmed"
         assert super_admin.patch(path, json={"status": "ready"}).json()["status"] == "ready"
         collected = super_admin.patch(path, json={"status": "completed", "pickup_code": chaat_order["pickup_code"]})
         assert collected.json()["status"] == "completed"
+
+
+def test_legacy_collection_code_and_shared_attempt_limit(customer):
+    cart = customer.post(f"{P}/cart/items", json={"product_id": "ember-pizza-1"}).json()
+    order = customer.post(f"{P}/checkout/shops/ember-pizza", json={
+        "key": "legacy-collection-test", "method": "cash", "expected_total": cart["total"],
+    }).json()
+    path = f"{P}/admin/orders/{order['shops'][0]['id']}"
+    with SessionLocal() as db:
+        db.get(Order, order["id"]).pickup_code = "120042"
+        db.commit()
+    assert customer.get(f"{P}/orders/{order['id']}").json()["pickup_code"] == "0042"
+    assert customer.get(f"{P}/orders").json()[0]["pickup_code"] == "0042"
+
+    with (
+        admin("ember-pizza@tiffinlane.test", "test-shop-pass") as shop,
+        admin("super@tiffinlane.test", "test-admin-pass") as owner,
+    ):
+        for status in ("accepted", "ready"):
+            assert shop.patch(path, json={"status": status}).status_code == 200
+        # Neither staff account can bypass the limit by switching roles.
+        for staff in (shop, owner, shop, owner):
+            assert staff.patch(path, json={"status": "completed", "pickup_code": "9999"}).status_code == 422
+        assert owner.patch(path, json={"status": "completed", "pickup_code": "0042"}).status_code == 200
+
+        cart = customer.post(f"{P}/cart/items", json={"product_id": "ember-pizza-1"}).json()
+        second = customer.post(f"{P}/checkout/shops/ember-pizza", json={
+            "key": "limited-collection-test", "method": "cash", "expected_total": cart["total"],
+        }).json()
+        other_path = f"{P}/admin/orders/{second['shops'][0]['id']}"
+        for status in ("accepted", "ready"):
+            assert shop.patch(other_path, json={"status": status}).status_code == 200
+        wrong = "0000" if second["pickup_code"] != "0000" else "1111"
+        for staff in (shop, owner, shop, owner, shop):
+            assert staff.patch(other_path, json={"status": "completed", "pickup_code": wrong}).status_code == 422
+        assert owner.patch(other_path, json={"status": "completed", "pickup_code": second["pickup_code"]}).status_code == 429
+        assert customer.get(f"{P}/orders/{second['id']}").json()["shops"][0]["status"] == "ready"
 
 
 def test_preset_draft_publish_schedule_restore_access(customer):

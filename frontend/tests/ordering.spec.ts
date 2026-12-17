@@ -33,8 +33,9 @@ for (const path of ["/shops", "/shops/chaat-club"]) {
       await cartLink.tap();
       await expect(page.getByText("Dahi Papdi Chaat", { exact: true })).toBeVisible();
       await expect(page.locator(".stepper")).toContainText("2");
-      await expect(page.getByText("Saving your cart…")).toBeVisible();
-      await expect(page.getByRole("link", { name: "Checkout The Chaat Club" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Decrease Dahi Papdi Chaat quantity" })).toBeDisabled();
+      // The cart preview can show checkout, but the checkout screen itself waits
+      // for the real server quantities before allowing an order to be placed.
 
       const nextRequest = page.waitForRequest(endpoint);
       first.resolve();
@@ -162,6 +163,7 @@ test("main screens fit 320 to 430 pixel phones", async ({ page }) => {
 });
 
 test("guest orders from two kitchens and follows shop updates", async ({ page, browser, baseURL }) => {
+  test.setTimeout(90_000);
   await page.goto("/shops/ember-pizza");
   await page.getByRole("button", { name: "Add Smoked Paneer Pizza" }).click();
   await page.getByLabel("Make it large").check();
@@ -184,8 +186,10 @@ test("guest orders from two kitchens and follows shop updates", async ({ page, b
   await page.getByRole("button", { name: "Send verification code" }).click();
   await page.getByRole("textbox", { name: "Verification code" }).fill(await readEmailCode("ordering@example.com"));
   await page.getByRole("button", { name: "Verify and continue" }).click();
+  await page.getByText("Pay with UPI app or scan QR", { exact: true }).click();
   await page.getByRole("button", { name: "Place order and get UPI QR" }).click();
   await page.getByRole("link", { name: "View order status" }).click();
+  await expect(page).toHaveURL(/\/orders\/[a-f0-9]{32}$/);
   await expect(page.getByRole("heading", { name: "Track your order" })).toBeVisible();
   await expect(page.locator(".track-card")).not.toContainText(/\bmin(?:s|utes)?\b/i);
   await expect(page.getByRole("heading", { name: "Ember & Crust" })).toBeVisible();
@@ -193,10 +197,13 @@ test("guest orders from two kitchens and follows shop updates", async ({ page, b
   const firstOrderUrl = page.url();
   await page.goto("/cart");
   await page.getByRole("link", { name: "Checkout The Chaat Club" }).click();
+  await page.getByText("Pay with UPI app or scan QR", { exact: true }).click();
   await page.getByRole("button", { name: "Place order and get UPI QR" }).click();
   await page.getByRole("link", { name: "View order status" }).click();
+  await expect(page).toHaveURL(/\/orders\/[a-f0-9]{32}$/);
   await expect(page.getByRole("heading", { name: "The Chaat Club" })).toBeVisible();
   expect(page.url()).not.toBe(firstOrderUrl);
+  const secondOrderUrl = page.url();
   await page.goto(firstOrderUrl);
   const password = process.env.SHOP_ADMIN_PASSWORD;
   if (!password) throw new Error("Set SHOP_ADMIN_PASSWORD for the seeded shop before running this test.");
@@ -210,23 +217,47 @@ test("guest orders from two kitchens and follows shop updates", async ({ page, b
     const ticket = shop.locator(".ticket").filter({ hasText: "Smoked Paneer Pizza" }).first();
     await expect(ticket).toBeVisible();
     await expect(shop.getByText("Dahi Papdi Chaat")).toHaveCount(0);
-    const pending = await operator.request.get("/api/v1/admin/dashboard");
-    const ticketId = (await pending.json()).orders.find((order: { items: { name: string }[] }) =>
-      order.items.some(item => item.name === "Smoked Paneer Pizza")).id;
-    expect((await operator.request.post("/api/v1/admin/orders/" + ticketId + "/confirm-upi", {
-      data: { bank_reference: "ORDERFLOW001" },
-    })).ok()).toBeTruthy();
+    await expect(ticket.getByLabel("Bank transaction reference")).toHaveCount(0);
+    await ticket.getByRole("button", { name: "Confirm UPI received" }).click();
     await ticket.getByRole("button", { name: "Accept order" }).click();
     await expect(ticket.getByRole("button", { name: "Start preparing" })).toHaveCount(0);
     await expect(page.locator(".track-card").getByText("Accepted", { exact: true })).toBeVisible();
     await ticket.getByRole("button", { name: "Mark ready" }).click();
     await expect(page.getByText("Ready for pickup")).toBeVisible();
     const pickup = await page.getByLabel("Collection code").locator("strong").innerText();
-    await ticket.getByRole("textbox", { name: "Collection code" }).fill(pickup);
+    expect(pickup).toMatch(/^[0-9]{4}$/);
+    const codeInput = ticket.getByRole("textbox", { name: "Collection code" });
+    await expect(codeInput).toHaveAttribute("maxlength", "4");
+    await codeInput.fill(pickup);
     await ticket.getByRole("button", { name: "Confirm collection" }).click();
-  await expect(page.getByText("Collected", { exact: true })).toBeVisible();
+    await expect(page.getByText("Collected", { exact: true })).toBeVisible();
   } finally {
     await operator.close();
+  }
+  await page.goto(secondOrderUrl);
+  const owner = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    const admin = await owner.newPage();
+    await admin.goto("/super-duper-admin");
+    await admin.getByLabel("Email").fill(process.env.SUPER_ADMIN_EMAIL ?? "super@tiffinlane.test");
+    await admin.getByLabel("Password").fill(process.env.SUPER_ADMIN_PASSWORD!);
+    await admin.getByRole("button", { name: "Sign in", exact: true }).click();
+    const ticket = admin.locator(".ticket").filter({ hasText: "Dahi Papdi Chaat" }).first();
+    await expect(ticket).toBeVisible();
+    await expect(ticket.getByLabel("Bank transaction reference")).toHaveCount(0);
+    await ticket.getByRole("button", { name: "Confirm UPI received" }).click();
+    await ticket.getByRole("button", { name: "Accept order" }).click();
+    await ticket.getByRole("button", { name: "Mark ready" }).click();
+    await expect(page.getByText("Ready for pickup")).toBeVisible();
+    const pickup = await page.getByLabel("Collection code").locator("strong").innerText();
+    expect(pickup).toMatch(/^[0-9]{4}$/);
+    const input = ticket.getByRole("textbox", { name: "Collection code" });
+    await expect(input).toHaveAttribute("maxlength", "4");
+    await input.fill(pickup);
+    await ticket.getByRole("button", { name: "Confirm collection" }).click();
+    await expect(page.getByText("Collected", { exact: true })).toBeVisible();
+  } finally {
+    await owner.close();
   }
 });
 

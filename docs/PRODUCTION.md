@@ -25,6 +25,12 @@ Set up and verify your sender address or domain in Brevo under **Senders, Domain
 
 Import the same repository as a Next.js project with `frontend` as the root directory. Set `BACKEND_URL` in the Vercel Production environment to the Render HTTPS origin. Deploy the frontend again after updating this value. The frontend proxies `/api/v1` to Render, keeping session cookies on the public storefront origin. Add that origin to Render's `ALLOWED_ORIGINS`. [Vercel monorepo settings](https://vercel.com/docs/monorepos)
 
+## Live updates
+
+The browser opens a direct `wss://<render-origin>/api/v1/realtime/ws` connection. `BACKEND_URL` supplies the public Render origin automatically; set `NEXT_PUBLIC_REALTIME_ORIGIN` only when it differs. The exact storefront origin must be in Render's `ALLOWED_ORIGINS`. The existing `DIRECT_URL` session pooler supports the PostgreSQL notification relay between multiple API instances. One persistent listening connection is used per worker, not per browser. Local WebSocket updates continue if the database relay goes offline; reconnect and periodic HTTP refresh re-sync cached views. Never configure the transaction-mode pooler as `DIRECT_URL`. [Render WebSockets](https://render.com/docs/websocket)
+
+Deploy the backend and frontend together. In browser DevTools → Network → WS, look for a successful upgrade to `/api/v1/realtime/ws` on Render and a `ready` message. Keep a customer menu open in one browser and edit a dish as a vendor in another; a `catalog` message should arrive and the menu/cart should change without reloading. Order messages are restricted to the customer, the owning vendor, and Super Admin. Background Web Push remains separate.
+
 ## Verify before accepting live orders
 
 Open `/api/v1/health` through the storefront and check for `{"status":"ok"}`. Sign in with a real email and confirm the code arrives. Test staff login, the shop's UPI QR and payment reference flow, the order lifecycle and browser notifications. Each shop needs its own UPI ID to accept paid online orders. Sessions created with the previous sign-in configuration require a new sign-in.

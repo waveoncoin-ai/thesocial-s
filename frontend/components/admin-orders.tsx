@@ -65,7 +65,6 @@ function Ticket({ order, products, showShop }: {
   const client = useQueryClient();
   const headingId = useId();
   const [code, setCode] = useState("");
-  const [bankReference, setBankReference] = useState("");
   const awaitingPayment = order.payment_status === "pending";
   const isUpi = order.payment_status === "pending" || order.payment_status === "confirmed";
   const orderTotal = order.subtotal - order.discount;
@@ -81,7 +80,7 @@ function Ticket({ order, products, showShop }: {
     onSuccess: refresh,
   });
   const confirmUpi = useMutation({
-    mutationFn: () => api(`/admin/orders/${order.id}/confirm-upi`, "POST", { bank_reference: bankReference }),
+    mutationFn: () => api(`/admin/orders/${order.id}/confirm-upi`, "POST"),
     onSuccess: refresh,
   });
 
@@ -154,16 +153,13 @@ function Ticket({ order, products, showShop }: {
         <div><dt>Receiving UPI ID</dt><dd>{order.upi_payee}</dd></div>
         <div><dt>Payment note</dt><dd>{order.id.slice(0, 8).toUpperCase()}</dd></div>
       </dl>
-      <label className="form-field">Bank transaction reference
-        <input required minLength={6} maxLength={40} pattern="[A-Za-z0-9]{6,40}" autoComplete="off" spellCheck={false}
-          value={bankReference} onChange={event => setBankReference(event.target.value)} />
-      </label>
       {confirmUpi.error && <Problem message={confirmUpi.error.message} />}
       <Button type="submit" disabled={confirmUpi.isPending}>{confirmUpi.isPending ? "Confirming…" : "Confirm UPI received"}</Button>
     </form>}
     {action && !awaitingPayment && <form className="stack" onSubmit={event => { event.preventDefault(); update.mutate(); }}>
       {action.status === "completed" && <label className="form-field">Collection code
-        <input required pattern="[0-9]{6}" inputMode="numeric" maxLength={6} value={code} onChange={event => setCode(event.target.value)} />
+        <input required pattern="[0-9]{4}" minLength={4} maxLength={4} inputMode="numeric" autoComplete="off"
+          placeholder="4-digit code" value={code} onChange={event => setCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 4))} />
       </label>}
       {update.error && <Problem message={update.error.message} />}
       <Button type="submit" disabled={update.isPending}>{update.isPending ? "Updating…" : action.label}</Button>

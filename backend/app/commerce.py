@@ -292,7 +292,7 @@ def order_json(
         "subtotal": order.subtotal,
         "discount": order.discount,
         "total": order.total,
-        "pickup_code": order.pickup_code,
+        "pickup_code": order.collection_code,
         "created_at": order.created_at.isoformat() + "Z",
         "paid_at": paid_at.isoformat() + "Z" if paid_at else None,
         "shops": [shop_order_json(child, payment_links=payment_links) for child in children],

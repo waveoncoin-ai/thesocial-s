@@ -16,6 +16,7 @@ import { Empty, FoodPhoto, PageTitle, Pending, Problem } from "./shared";
 import { Button } from "./ui/button";
 import { PaletteGlassButton } from "./ui/palette-glass-button";
 import { UpiPayment } from "./upi-payment";
+import { useRealtimeConnected } from "./realtime-provider";
 
 function PriceBreakdown({ cart }: { cart: CartGroup }) {
   return <dl className="totals">
@@ -436,11 +437,12 @@ function OrderCard({ order }: { order: Order }) {
 export function Orders({ id, paymentView = false }: { id?: string; paymentView?: boolean }) {
   const cart = useCart();
   const user = useUser();
+  const live = useRealtimeConnected();
   const result = useQuery<Order | Order[]>({
     queryKey: id ? ["order", id] : ["orders"],
     queryFn: () => id ? api<Order>(`/orders/${encodeURIComponent(id)}`) : api<Order[]>("/orders"),
     enabled: user.data?.role === "customer",
-    refetchInterval: id ? 3000 : 10000,
+    refetchInterval: live ? 30_000 : id ? 3000 : 10000,
   });
   if (user.error) return <Problem message={user.error.message} retry={() => user.refetch()} />;
   if (user.isPending) return <Pending />;
@@ -482,7 +484,7 @@ export function Orders({ id, paymentView = false }: { id?: string; paymentView?:
     </div>
     {awaitingUpi && <Link className="button button-outline wide" href={`/checkout?pay=${order.id}`}>Open UPI payment</Link>}
     {!complete && (!awaitingUpi || order.shops.some(shop => shop.status === "ready")) && <section className="pickup" aria-label="Collection code">
-      <span>Collection code</span><strong>{order.pickup_code}</strong><p>Show this code to the kitchen when your food is ready.</p>
+      <span>Collection code</span><strong>{order.pickup_code}</strong><p>Show this 4-digit code to the kitchen when your food is ready.</p>
     </section>}
     <div className="stack">
       {order.shops.map(shop => {

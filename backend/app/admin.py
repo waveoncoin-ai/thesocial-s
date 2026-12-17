@@ -60,11 +60,11 @@ INDIA = ZoneInfo("Asia/Kolkata")
 
 class OrderStatus(BaseModel):
     status: Literal["accepted", "ready", "completed"]
-    pickup_code: str = Field(default="", max_length=6)
+    pickup_code: str = Field(default="", pattern=r"^(?:[0-9]{4})?$")
 
 
 class UpiConfirmation(BaseModel):
-    bank_reference: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Za-z0-9]{6,40}$")]
+    bank_reference: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Za-z0-9]{6,40}$")] | None = None
 
 
 class UpiSettings(BaseModel):
@@ -318,7 +318,11 @@ def update_order(body: OrderStatus, shop_order_id: str, request: Request, db: DB
         raise HTTPException(409, "That order update is out of sequence.")
     if body.status == "completed":
         master = db.get(Order, child.order_id)
-        if not hmac.compare_digest(master.pickup_code, body.pickup_code):
+        # Four-digit codes have a smaller search space. Share the attempt limit
+        # across all staff for this ticket and keep the row locked until commit.
+        limit(db, f"collection:{child.id}", attempts=5, minutes=5, commit=False)
+        if not hmac.compare_digest(master.collection_code, body.pickup_code):
+            db.commit()  # Persist failed attempts rather than rolling them back.
             raise HTTPException(422, "The pickup code is incorrect.")
     changed = db.execute(update(ShopOrder).where(ShopOrder.id == child.id, ShopOrder.status == previous)
                          .values(status=body.status, updated_at=utcnow()))
@@ -336,35 +340,41 @@ def update_order(body: OrderStatus, shop_order_id: str, request: Request, db: DB
             actor_id=user.id,
         )
     )
-    notify_customer(db, child)
+    owner_id = notify_customer(db, child)
     db.commit()
+    request.state.realtime_change = {"type": "order", "user_id": owner_id, "shop_id": child.shop_id}
     return audited_ticket_json(db, child)
 
 
 @admin.post("/orders/{shop_order_id}/confirm-upi")
-def confirm_upi_payment(body: UpiConfirmation, shop_order_id: str, request: Request, db: DB):
+def confirm_upi_payment(shop_order_id: str, request: Request, db: DB, body: UpiConfirmation | None = None):
     user = actor(db, request, ADMINS)
     ticket = db.get(ShopOrder, shop_order_id, with_for_update=True)
     if not ticket or not visible(user, ticket.shop_id):
         raise HTTPException(404, "Order not found.")
     if not ticket.upi_id:
         raise HTTPException(409, "This order does not need a UPI payment.")
+    # Older clients may still provide a reference. Retain those audit records,
+    # but confirming an actually credited payment no longer requires one.
+    bank_reference = body.bank_reference if body else None
     if payment_pending(ticket):
         now = utcnow()
         try:
             db.execute(
                 update(ShopOrder)
                 .where(ShopOrder.id == ticket.id, ShopOrder.upi_confirmed_at.is_(None))
-                .values(upi_bank_reference=body.bank_reference, upi_confirmed_at=now,
+                .values(upi_bank_reference=bank_reference, upi_confirmed_at=now,
                         upi_confirmed_by=user.id, updated_at=now)
             )
             db.add(SecurityEvent(actor_id=user.id, action="upi_payment_confirmed", resource_id=ticket.id))
+            owner_id = db.scalar(select(Order.user_id).where(Order.id == ticket.order_id))
             db.commit()
+            request.state.realtime_change = {"type": "order", "user_id": owner_id, "shop_id": ticket.shop_id}
         except IntegrityError as error:
             db.rollback()
             raise HTTPException(409, "That bank reference was already used for another order.") from error
         db.refresh(ticket)
-    if ticket.upi_bank_reference != body.bank_reference:
+    if bank_reference is not None and ticket.upi_bank_reference != bank_reference:
         raise HTTPException(409, "This payment was already confirmed with a different bank reference.")
     return audited_ticket_json(db, ticket)
 

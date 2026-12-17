@@ -80,8 +80,8 @@ def test_super_admin_can_provision_a_shop_with_no_existing_login():
         sign_in_super(super_admin)
         credentials = CREDENTIALS | {"initial_password": "Initial test password 123"}
         assert super_admin.post(f"{SHOPS}/ember-pizza/login", json=credentials).status_code == 409
-        assert super_admin.post(f"{SHOPS}/legacy/login", json=CREDENTIALS).status_code == 422
-        assert super_admin.post(f"{SHOPS}/legacy/login", json=credentials).status_code == 201
+        assert super_admin.post(f"{SHOPS}/legacy/login", json=CREDENTIALS | {"initial_password": "Z7!m2Ab"}).status_code == 422
+        assert super_admin.post(f"{SHOPS}/legacy/login", json=CREDENTIALS).status_code == 201
         assert super_admin.post(f"{SHOPS}/legacy/login", json=credentials).status_code == 409
         shops = super_admin.get(f"{API}/admin/dashboard").json()["shops"]
         assert next(shop for shop in shops if shop["id"] == "legacy")["login_email"] == LOGIN["email"]

@@ -15,6 +15,7 @@ from .catalog_cache import invalidate_catalog, store_catalog_entry
 from .config import settings
 from .db import SessionLocal
 from .notifications import router as notifications
+from .realtime import emit, realtime_relay, router as realtime
 from .request_limits import RequestBodyLimit
 from .web_push import public_key, push_worker
 
@@ -34,7 +35,8 @@ async def lifespan(_):
     worker = asyncio.create_task(push_worker()) if public_key() and not settings.external_push_worker else None
     warm = asyncio.create_task(asyncio.to_thread(_warm_public_catalog)) if not settings.external_push_worker else None
     try:
-        yield
+        async with realtime_relay():
+            yield
     finally:
         if warm:
             warm.cancel()
@@ -63,6 +65,7 @@ app.add_middleware(RequestBodyLimit)
 app.include_router(api)
 app.include_router(admin)
 app.include_router(notifications)
+app.include_router(realtime)
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])
@@ -109,6 +112,11 @@ async def web_safety(request: Request, call_next):
     if (request.method in {"POST", "PATCH", "DELETE", "PUT"} and 200 <= response.status_code < 300
         and path.startswith("/api/v1/admin/") and not path.startswith("/api/v1/admin/orders/")):
         invalidate_catalog()
+        emit({"type": "catalog"})
+    if 200 <= response.status_code < 300:
+        change = getattr(request.state, "realtime_change", None)
+        if change:
+            emit(change)
     if path.startswith("/api/v1"):
         response.headers.setdefault("Cache-Control", "no-store")
     response.headers["X-Content-Type-Options"] = "nosniff"

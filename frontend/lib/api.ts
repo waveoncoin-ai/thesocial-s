@@ -106,7 +106,7 @@ export class ApiError extends Error {
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-export async function api<T>(path: string, method: Method = "GET", data?: object): Promise<T> {
+export async function api<T>(path: string, method: Method = "GET", data?: object, signal?: AbortSignal): Promise<T> {
   const unavailable = () => new ApiError(0, "Could not reach the server. Try again in a moment.");
   const response = await fetch(`/api/v1${path}`, {
     method,
@@ -114,6 +114,7 @@ export async function api<T>(path: string, method: Method = "GET", data?: object
     body: data ? JSON.stringify(data) : undefined,
     credentials: "same-origin",
     cache: "no-store",
+    signal,
   }).catch(() => { throw unavailable(); });
   const result = await response.json().catch(() => {
     if (response.ok) throw unavailable();

@@ -1,8 +1,11 @@
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
+from app.db import SessionLocal
 from app.main import app
+from app.models import SecurityEvent, ShopOrder
 
 P = "/api/v1"
 
@@ -103,5 +106,16 @@ def test_upi_checkout_locks_each_shop_amount_and_requires_payment_confirmation(c
 
         second = f"{P}/admin/orders/{second_order['shops'][0]['id']}/confirm-upi"
         assert other.post(second, json=receipt).status_code == 409
-        assert other.post(second, json={"bank_reference": "fixture000002"}).status_code == 200
+        assert kitchen.post(second).status_code == 404
+        assert customer.post(second).status_code == 403
+        assert other.post(second).status_code == 200
+        assert owner.post(second, json={}).status_code == 200
+        with SessionLocal() as db:
+            ticket = db.get(ShopOrder, second_order["shops"][0]["id"])
+            assert ticket.upi_bank_reference is None
+            assert ticket.upi_confirmed_at is not None and ticket.upi_confirmed_by is not None
+            events = db.scalars(select(SecurityEvent).where(
+                SecurityEvent.action == "upi_payment_confirmed", SecurityEvent.resource_id == ticket.id,
+            )).all()
+            assert len(events) == 1 and events[0].actor_id == ticket.upi_confirmed_by
         assert customer.get(f"{P}/orders/{second_order['id']}").json()["paid_at"] is not None

@@ -166,6 +166,11 @@ class Order(Base):
     pickup_code: Mapped[str] = mapped_column(String(6))
     created_at: Mapped[datetime] = mapped_column("paid_at", DateTime, default=utcnow)
 
+    @property
+    def collection_code(self) -> str:
+        # Keep older six-digit codes in storage; their last four digits remain usable.
+        return self.pickup_code[-4:]
+
 
 class ShopOrder(Base):
     __tablename__ = "shop_orders"

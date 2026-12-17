@@ -73,7 +73,7 @@ Open **Shop Admin → Analytics** for your kitchen, or **Super Admin → Analyti
 
 On iPhone and iPad, **Pay via UPI** opens a list of compatible UPI apps. Choose an app installed on the device or scan the payment QR. [iOS web UPI links](https://www.airwallex.com/docs/payments/payment-methods/apac/upi/mobile-website-browser)
 
-In **Shop Admin → Orders**, match the receiving UPI ID and exact amount with a credited transaction in the bank or merchant app, enter its bank reference, and confirm receipt. The kitchen can then accept the ticket. This flow uses manual reconciliation. Automated confirmation requires a payment-provider integration. [UPI merchant integration modes](https://www.npci.org.in/what-we-do/upi/faqs)
+In **Shop Admin → Orders** or **Super Admin → Orders**, match the receiving UPI ID, payment note, and exact amount with a credited transaction in the bank or merchant app, then select **Confirm UPI received**. No transaction reference entry is required. The kitchen can then accept the ticket. This flow uses manual reconciliation. Automated confirmation requires a payment-provider integration. At collection, the customer shows their four-digit collection code (the last four digits of any previously issued six-digit code). [UPI merchant integration modes](https://www.npci.org.in/what-we-do/upi/faqs)
 
 See [implementation status](docs/IMPLEMENTATION_STATUS.md) for verification and remaining work. See [reference analysis](docs/REFERENCE_ANALYSIS.md) for the observed mobile ordering flow.
 

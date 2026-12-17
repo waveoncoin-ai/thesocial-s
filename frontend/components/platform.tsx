@@ -19,6 +19,7 @@ import { GlassToaster } from "./liquid-glass/glass-toast";
 import { useLiquidRefraction } from "./liquid-glass/refraction-glass";
 import { CartScreen, Checkout, CustomerLogin, Orders } from "./ordering";
 import { OrderNotifications } from "./order-notifications";
+import { RealtimeProvider } from "./realtime-provider";
 import { Brand, Empty, FoodCourtLoading, Problem, screenTheme } from "./shared";
 
 export function Platform({ staffRole }: { staffRole?: StaffRole }) {
@@ -35,7 +36,7 @@ export function Platform({ staffRole }: { staffRole?: StaffRole }) {
         },
       }),
   );
-  return <QueryClientProvider client={client}><Workspace staffRole={staffRole} /></QueryClientProvider>;
+  return <QueryClientProvider client={client}><RealtimeProvider><Workspace staffRole={staffRole} /></RealtimeProvider></QueryClientProvider>;
 }
 
 function SearchParamsRoute({

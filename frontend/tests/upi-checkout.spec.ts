@@ -44,6 +44,7 @@ test("shop checkout works when the cart response omits optional totals", async (
   await page.getByRole("button", { name: "Verify and continue" }).click();
   await expect(page.getByRole("heading", { name: "Ember & Crust", exact: true })).toBeVisible();
   await expect(page.getByText("Shop total", { exact: true }).locator("..")).toHaveText("Shop total₹178");
+  await page.getByText("Pay with UPI app or scan QR", { exact: true }).click();
   await page.getByRole("button", { name: "Place order and get UPI QR" }).click();
   const payment = page.getByRole("link", { name: "Pay ₹178 via UPI" });
   const uri = new URL((await payment.getAttribute("href"))!);
@@ -75,7 +76,7 @@ test("mobile checkout shows the kitchen QR and UPI link until staff confirm paym
     await admin.getByText("UPI payment settings", { exact: true }).click();
     await admin.getByLabel("Merchant UPI ID").fill("ember.fixture@banktest");
     await admin.getByLabel("Merchant category code (optional)").fill("5812");
-    await admin.getByLabel("Current password").fill(kitchenPassword);
+    await admin.locator("form").filter({ has: admin.getByLabel("Merchant UPI ID") }).getByLabel("Current password").fill(kitchenPassword);
     await admin.getByRole("button", { name: "Save UPI settings" }).click();
     await expect(admin.getByText("UPI settings saved.")).toBeVisible();
     await admin.getByRole("button", { name: "Sign out" }).click();
@@ -86,7 +87,7 @@ test("mobile checkout shows the kitchen QR and UPI link until staff confirm paym
     const secondSettings = await staff.request.put("/api/v1/admin/shops/chaat-club/upi-settings", {
       data: { upi_id: "chaat.fixture@banktest", current_password: kitchenPassword },
     });
-    expect(secondSettings.ok()).toBeTruthy();
+    expect(secondSettings.ok(), `UPI settings returned ${secondSettings.status()}`).toBeTruthy();
     expect((await staff.request.post("/api/v1/auth/logout")).ok()).toBeTruthy();
 
     const request = page.context().request;
@@ -107,6 +108,7 @@ test("mobile checkout shows the kitchen QR and UPI link until staff confirm paym
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     await page.getByRole("link", { name: "Checkout Ember & Crust" }).click();
     await expect(page.getByRole("heading", { name: "Ember & Crust" })).toBeVisible();
+    await page.getByText("Pay with UPI app or scan QR", { exact: true }).click();
     await page.getByRole("button", { name: "Place order and get UPI QR" }).click();
     await expect(page).toHaveURL(/checkout\?pay=[a-f0-9]{32}$/);
     await expect(page.getByRole("heading", { name: "Pay via UPI" })).toBeVisible();
@@ -139,14 +141,16 @@ test("mobile checkout shows the kitchen QR and UPI link until staff confirm paym
     await admin.getByLabel("Password").fill(kitchenPassword);
     await admin.getByRole("button", { name: "Sign in", exact: true }).click();
     const ticket = admin.locator(".ticket").filter({ hasText: "Awaiting UPI payment" }).filter({ hasText: "Smoked Paneer Pizza" }).first();
+    await expect(ticket).toBeVisible();
     await expect(ticket.getByRole("button", { name: "Accept order" })).toHaveCount(0);
-    await ticket.getByLabel("Bank transaction reference").fill("fixtureweb001");
+    await expect(ticket.getByLabel("Bank transaction reference")).toHaveCount(0);
     await ticket.getByRole("button", { name: "Confirm UPI received" }).click();
     await expect(page.getByText("Payment confirmed by the kitchen.")).toBeVisible();
     await expect(qr).toHaveCount(0);
     await page.getByRole("link", { name: "View other shop carts" }).click();
     await expect(page.getByRole("region", { name: "Ember & Crust" })).toHaveCount(0);
     await page.getByRole("link", { name: "Checkout The Chaat Club" }).click();
+    await page.getByText("Pay with UPI app or scan QR", { exact: true }).click();
     await page.getByRole("button", { name: "Place order and get UPI QR" }).click();
     await expect(page).toHaveURL(/checkout\?pay=[a-f0-9]{32}$/);
     expect(page.url()).not.toBe(firstPaymentUrl);

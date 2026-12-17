@@ -13,6 +13,7 @@ import { AdminAnalytics } from "./admin-analytics";
 import { Appearance } from "./appearance";
 import { useCartClient } from "./cart-provider";
 import { OrderQueue } from "./admin-orders";
+import { useRealtimeConnected } from "./realtime-provider";
 import { CravingCardView } from "./catalog";
 import { toast } from "./liquid-glass/glass-toast";
 import { MenuAdmin } from "./menu-admin";
@@ -63,6 +64,7 @@ function AdminLogin({ role }: { role: StaffRole }) {
 
 export function Admin({ role, storefront }: { role: StaffRole; storefront?: Storefront }) {
   const user = useUser();
+  const live = useRealtimeConnected();
   const client = useQueryClient();
   const router = useRouter();
   const superAdmin = role === "super_admin";
@@ -72,7 +74,7 @@ export function Admin({ role, storefront }: { role: StaffRole; storefront?: Stor
     queryKey: ["dashboard", role, user.data?.email],
     queryFn: () => api<Dashboard>(`/admin/dashboard?expected_role=${role}`),
     enabled: user.data?.role === role && !user.data.password_change_required,
-    refetchInterval: view === "Orders" ? 4000 : false,
+    refetchInterval: view === "Orders" ? live ? 30_000 : 4000 : false,
   });
   const logout = useMutation({
     mutationFn: () => api("/auth/logout", "POST"),

@@ -726,7 +726,7 @@ def place_order(
         subtotal=totals["subtotal"],
         discount=totals["discount"],
         total=totals["total"],
-        pickup_code=f"{secrets.randbelow(1_000_000):06}",
+        pickup_code=f"{secrets.randbelow(10_000):04}",
     )
     try:
         db.add(order)
@@ -748,6 +748,7 @@ def place_order(
         purchased = {line["id"] for line in group["items"]}
         cart.items = [line for line in cart.items if line["id"] not in purchased]
         db.commit()
+        request.state.realtime_change = {"type": "order", "user_id": user.id, "shop_id": shop.id}
     except IntegrityError:
         db.rollback()
         existing = db.scalar(select(Order).where(*identity))

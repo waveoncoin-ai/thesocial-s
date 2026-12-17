@@ -64,14 +64,15 @@ def notify_vendor(db: Session, ticket: ShopOrder) -> None:
         _publish(db, ticket, vendor_id, "new_order", "New order received", message, VENDOR_ADMIN_PATH)
 
 
-def notify_customer(db: Session, ticket: ShopOrder) -> None:
+def notify_customer(db: Session, ticket: ShopOrder) -> str | None:
     update_text = CUSTOMER_UPDATES.get(ticket.status)
     if not update_text:
-        return
+        return None
     owner_id = db.scalar(select(Order.user_id).where(Order.id == ticket.order_id))
     if owner_id:
         title, message = update_text
         _publish(db, ticket, owner_id, ticket.status, title, message.format(shop=ticket.shop_name, stall=ticket.stall), f"/orders/{ticket.order_id}")
+    return owner_id
 
 
 def _scope(user: User):
@@ -186,20 +187,24 @@ def stream(request: Request):
 
 @router.post("/read-all")
 def read_all(request: Request, db: DB):
-    scope = _scope(actor(db, request, RECIPIENTS))
+    user = actor(db, request, RECIPIENTS)
+    scope = _scope(user)
     db.execute(update(OrderNotification).where(scope, OrderNotification.read_at.is_(None)).values(read_at=utcnow()))
     db.commit()
+    request.state.realtime_change = {"type": "inbox", "user_id": user.id}
     return {"ok": True}
 
 
 @router.post("/{notification_id}/read")
 def read_one(notification_id: int, request: Request, db: DB):
-    scope = _scope(actor(db, request, RECIPIENTS))
+    user = actor(db, request, RECIPIENTS)
+    scope = _scope(user)
     written = db.execute(update(OrderNotification).where(OrderNotification.id == notification_id, scope)
                          .values(read_at=func.coalesce(OrderNotification.read_at, utcnow())))
     if not written.rowcount:
         raise HTTPException(404, "Notification not found.")
     db.commit()
+    request.state.realtime_change = {"type": "inbox", "user_id": user.id}
     return {"ok": True}
 
 
