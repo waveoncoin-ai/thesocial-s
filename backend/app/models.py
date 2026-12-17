@@ -14,6 +14,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -53,7 +54,10 @@ class Shop(Base):
 
 class Product(Base):
     __tablename__ = "products"
-    __table_args__ = (CheckConstraint("price >= 0"),)
+    __table_args__ = (
+        CheckConstraint("price >= 0"),
+        CheckConstraint("dietary::jsonb @> '[\"Vegetarian\"]'::jsonb", name="ck_products_vegetarian"),
+    )
 
     id: Mapped[str] = mapped_column(String(60), primary_key=True)
     shop_id: Mapped[str] = mapped_column(ForeignKey("shops.id"), index=True)
@@ -61,7 +65,7 @@ class Product(Base):
     description: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(String(50))
     price: Mapped[int] = mapped_column(Integer)
-    dietary: Mapped[list] = mapped_column(JSON, default=list)
+    dietary: Mapped[list] = mapped_column(JSON, default=lambda: ["Vegetarian"], server_default=text("'[\"Vegetarian\"]'::json"))
     options: Mapped[list] = mapped_column(JSON, default=list)
     photo: Mapped[str] = mapped_column(String(48))
     photo_url: Mapped[str | None] = mapped_column(String(500))
@@ -235,6 +239,7 @@ class PushSubscription(Base):
     endpoint: Mapped[str] = mapped_column(String(2048))
     p256dh: Mapped[str | None] = mapped_column(String(88))
     auth: Mapped[str | None] = mapped_column(String(24))
+    last_error: Mapped[str | None] = mapped_column(String(16))
 
 
 class PushTest(Base):

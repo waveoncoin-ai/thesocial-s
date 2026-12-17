@@ -206,7 +206,7 @@ def seed_catalog() -> None:
                         description=description,
                         price=price * 100,
                         category=category,
-                        dietary=["Vegetarian"] if title != "Chocolate Brownie" else [],
+                        dietary=["Vegetarian"],
                         options=options,
                         photo=photo,
                     )

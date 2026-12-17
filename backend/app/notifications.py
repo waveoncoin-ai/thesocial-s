@@ -117,6 +117,7 @@ def inbox(request: Request, db: DB):
         "push_account": digest("push-account:" + user.id),
         "push_device": subscription.id if subscription else None,
         "push_test": result,
+        "push_error": subscription.last_error if subscription else None,
         "subscribed": subscription is not None,
         "push_upgrade": subscription is not None and not (subscription.p256dh and subscription.auth),
     }
@@ -245,6 +246,11 @@ def subscribe(body: SubscriptionInput, request: Request, db: DB):
             db.execute(delete(PushTest).where(PushTest.subscription_id == subscription_id))
             subscription.session_token = token
         if body.keys:
+            if not body.upgrade_only:
+                # A new registration (even if a browser reused the endpoint)
+                # must not inherit the previous registration's failed test.
+                db.execute(delete(PushTest).where(PushTest.subscription_id == subscription_id))
+            subscription.last_error = None
             subscription.p256dh = body.keys.p256dh
             subscription.auth = body.keys.auth
         db.execute(delete(PushSubscription).where(
@@ -276,7 +282,7 @@ def schedule_test(request: Request, db: DB):
     limit(db, "push-test:" + user.id, 5, 1)
     token = session_digest(request.cookies[SESSION])
     subscription = db.scalar(select(PushSubscription).where(PushSubscription.session_token == token).with_for_update())
-    if not subscription or not subscription.p256dh or not subscription.auth:
+    if not subscription or subscription.last_error or not subscription.p256dh or not subscription.auth:
         raise HTTPException(409, "Enable browser alerts on this device first.")
     test = db.get(PushTest, subscription.id)
     if test and test.due_at > utcnow():

@@ -31,6 +31,15 @@ The browser opens a direct `wss://<render-origin>/api/v1/realtime/ws` connection
 
 Deploy the backend and frontend together. In browser DevTools → Network → WS, look for a successful upgrade to `/api/v1/realtime/ws` on Render and a `ready` message. Keep a customer menu open in one browser and edit a dish as a vendor in another; a `catalog` message should arrive and the menu/cart should change without reloading. Order messages are restricted to the customer, the owning vendor, and Super Admin. Background Web Push remains separate.
 
+## Background notifications (Chrome browser and installed PWA)
+
+- Deploy the backend first so its normal Alembic startup migration creates the vegetarian constraint and push registration health column. Then deploy the frontend.
+- Keep the **same** `PUSH_VAPID_PRIVATE_KEY` and a valid `PUSH_VAPID_SUBJECT`. Changing the key invalidates prior browser registrations. Use `EXTERNAL_PUSH_WORKER=false` unless a dedicated, always-running `python -m app.push_sender` service is deployed with the same secrets and database.
+- For production, keep Render running continuously; its free web service can sleep after 15 idle minutes. Browser WebSockets alone cannot deliver notifications when a page is suspended or closed.
+- Each vendor and customer needs to sign in on their own device, open the notification bell, choose **Enable browser alerts**, and allow the browser's notification permission. The warning on the bell means this device needs setup. Select **Reconnect alerts** if a prior device registration was rejected or expired.
+- Select **Test in 10 seconds**, switch to another app or minimize the browser, and verify that the system notification appears and sounds. The bell status should change to *This device confirmed the test*. Test an actual order from a second signed-in account as well.
+- Enable **Social sound** for the spoken sound while the page can play media. When the browser suspends or closes the page, only the operating system can play the notification tone. Check Chrome/site and operating-system notification permissions, notification volume, Focus/Do Not Disturb, and on Android choose an alerting notification category. A custom notification sound can only be chosen through the device's settings if supported. Do not depend on a WebSocket or delayed page audio as a substitute for Web Push.
+
 ## Verify before accepting live orders
 
-Open `/api/v1/health` through the storefront and check for `{"status":"ok"}`. Sign in with a real email and confirm the code arrives. Test staff login, the shop's UPI QR and payment reference flow, the order lifecycle and browser notifications. Each shop needs its own UPI ID to accept paid online orders. Sessions created with the previous sign-in configuration require a new sign-in.
+Open `/api/v1/health` through the storefront and check for `{"status":"ok"}`. Sign in with a real email and confirm the code arrives. Test staff login, the shop's UPI QR and payment confirmation flow, the order lifecycle and browser notifications. Each shop needs its own UPI ID to accept paid online orders. Sessions created with the previous sign-in configuration require a new sign-in.

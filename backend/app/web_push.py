@@ -6,7 +6,8 @@ import logging
 import re
 import time
 from base64 import b64decode, urlsafe_b64encode
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, timedelta
 from functools import lru_cache
 from os import urandom
 from urllib.error import HTTPError, URLError
@@ -142,7 +143,8 @@ def enqueue_push(db, notification: OrderNotification) -> None:
         return
     subscriptions = db.scalars(
         select(PushSubscription.id).join(UserSession, UserSession.token == PushSubscription.session_token)
-        .where(UserSession.user_id == notification.recipient_id, UserSession.expires > utcnow())
+        .where(UserSession.user_id == notification.recipient_id, UserSession.expires > utcnow(),
+               PushSubscription.last_error.is_(None))
     )
     for subscription_id in subscriptions:
         db.add(PushDelivery(notification_id=notification.id, subscription_id=subscription_id))
@@ -176,8 +178,11 @@ def dispatch_tests() -> None:
                 "href": VENDOR_ADMIN_PATH if user.role == "shop_admin" else "/orders",
             }
             db.commit()
-        payload = encrypt_payload(json.dumps(data).encode(), *receiver_keys(sub.p256dh, sub.auth))
-        status = send_push(sub.endpoint, 0, payload)
+        try:
+            payload = encrypt_payload(json.dumps(data).encode(), *receiver_keys(sub.p256dh, sub.auth))
+            status = send_push(sub.endpoint, 0, payload)
+        except ValueError:
+            status = 400
         LOGGER.info("Test alert: %s returned HTTP %s", push_origin(sub.endpoint), status)
         if 200 <= status < 300:
             result = "accepted"
@@ -188,6 +193,12 @@ def dispatch_tests() -> None:
         else:
             result = "rejected"
         with SessionLocal() as db:
+            current = db.get(PushSubscription, device)
+            if current and current.session_token == sub.session_token:
+                if result in ("rejected", "expired"):
+                    current.last_error = result
+                elif result == "accepted":
+                    current.last_error = None
             # A fast phone may have already confirmed the notification.
             db.execute(update(PushTest).where(
                 PushTest.subscription_id == device, PushTest.nonce == test.nonce, PushTest.status == "sending",
@@ -200,66 +211,99 @@ def dispatch_due() -> None:
     with SessionLocal() as db:
         pending = db.execute(select(PushDelivery.notification_id, PushDelivery.subscription_id)
                              .where(PushDelivery.due_at <= now).order_by(PushDelivery.due_at).limit(8)).all()
-    for notice_id, subscription_id in pending:
-        with SessionLocal() as db:
-            job_key = (notice_id, subscription_id)
-            claimed = db.execute(update(PushDelivery).where(
-                PushDelivery.notification_id == notice_id, PushDelivery.subscription_id == subscription_id,
-                PushDelivery.due_at <= now,
-            ).values(due_at=now + timedelta(seconds=90), attempts=PushDelivery.attempts + 1))
-            if not claimed.rowcount:
-                continue
+    if pending:
+        # One slow push gateway must not delay the other devices in the batch.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda job: _dispatch_one(*job), pending))
+
+
+def _dispatch_one(notice_id: int, subscription_id: str) -> None:
+    now = utcnow()
+    with SessionLocal() as db:
+        job_key = (notice_id, subscription_id)
+        claimed = db.execute(update(PushDelivery).where(
+            PushDelivery.notification_id == notice_id, PushDelivery.subscription_id == subscription_id,
+            PushDelivery.due_at <= now,
+        ).values(due_at=now + timedelta(seconds=90), attempts=PushDelivery.attempts + 1))
+        if not claimed.rowcount:
+            return
+        db.commit()
+        job = db.get(PushDelivery, job_key)
+        if not job:
+            return
+        notice = db.get(OrderNotification, notice_id)
+        subscription = db.get(PushSubscription, subscription_id)
+        session = db.get(UserSession, subscription.session_token) if subscription else None
+        recipient = db.get(User, session.user_id) if session else None
+        if (not notice or not subscription or not session or not recipient or not recipient.active or recipient.password_change_required
+                or subscription.last_error or recipient.id != notice.recipient_id or session.expires <= now
+                or notice.created_at + timedelta(seconds=TTL) <= now
+                or (notice.kind == "new_order" and (recipient.role != "shop_admin" or recipient.shop_id != notice.shop_id))
+                or (notice.kind != "new_order" and recipient.role != "customer")):
+            db.delete(job)
             db.commit()
-            job = db.get(PushDelivery, job_key)
-            if not job:
-                continue
-            notice = db.get(OrderNotification, notice_id)
-            subscription = db.get(PushSubscription, subscription_id)
-            session = db.get(UserSession, subscription.session_token) if subscription else None
-            recipient = db.get(User, session.user_id) if session else None
-            if (not notice or not subscription or not session or not recipient or not recipient.active
-                    or recipient.id != notice.recipient_id or session.expires <= now
-                    or notice.created_at + timedelta(seconds=TTL) <= now
-                    or (notice.kind == "new_order" and (recipient.role != "shop_admin" or recipient.shop_id != notice.shop_id))
-                    or (notice.kind != "new_order" and recipient.role != "customer")):
-                db.delete(job)
-                db.commit()
-                continue
-            endpoint = subscription.endpoint
-            token = subscription.session_token
-            keys = (subscription.p256dh, subscription.auth)
-            href = VENDOR_ADMIN_PATH if notice.kind == "new_order" else notice.href
-            payload = json.dumps({"id": notice.id, "kind": notice.kind, "href": href}, separators=(",", ":")).encode()
+            return
+        endpoint = subscription.endpoint
+        token = subscription.session_token
+        keys = (subscription.p256dh, subscription.auth)
+        href = VENDOR_ADMIN_PATH if notice.kind == "new_order" else notice.href
+        payload = json.dumps({"id": notice.id, "kind": notice.kind, "href": href,
+                              "createdAt": int(notice.created_at.replace(tzinfo=UTC).timestamp() * 1000)},
+                             separators=(",", ":")).encode()
+    try:
         body = encrypt_payload(payload, *receiver_keys(*keys)) if keys[0] and keys[1] else b""
         status = send_push(endpoint, notice_id, body)
-        LOGGER.info("Order alert: %s returned HTTP %s", push_origin(endpoint), status)
-        with SessionLocal() as db:
-            job = db.get(PushDelivery, job_key)
-            if not job:
-                continue
-            if status in {404, 410}:
-                subscription = db.get(PushSubscription, subscription_id)
-                if subscription and subscription.session_token == token:
-                    db.delete(subscription)
+    except ValueError:
+        # A corrupt registration must not block the next device for 90 seconds.
+        status = 400
+    LOGGER.info("Order alert: %s returned HTTP %s", push_origin(endpoint), status)
+    with SessionLocal() as db:
+        job = db.get(PushDelivery, job_key)
+        if not job:
+            return
+        if status in {429, 503} or status >= 500:
+            job.due_at = utcnow() + timedelta(seconds=min(120, 2 ** min(job.attempts, 7)))
+        else:
+            subscription = db.get(PushSubscription, subscription_id)
+            if subscription and subscription.session_token == token:
+                if status in {404, 410}:
+                    subscription.last_error = "expired"
+                elif not 200 <= status < 300:
+                    subscription.last_error = "rejected"
                 else:
-                    db.delete(job)
-            elif status in {429, 503} or status >= 500:
-                job.due_at = utcnow() + timedelta(seconds=min(600, 10 * 2 ** min(job.attempts, 6)))
-            else:
-                if not 200 <= status < 300:
-                    LOGGER.warning("Push service rejected a delivery with HTTP %s", status)
-                db.delete(job)
-            db.commit()
+                    subscription.last_error = None
+            if not 200 <= status < 300:
+                LOGGER.warning("Push service rejected a delivery with HTTP %s; device reconnect required", status)
+            db.delete(job)
+        db.commit()
+
+_wake: asyncio.Event | None = None
+
+
+def wake_push_worker() -> None:
+    # Called after an order transaction commits. Separate worker processes still
+    # poll the durable queue, including after a redeploy or process restart.
+    if _wake is not None:
+        _wake.set()
 
 
 async def push_worker() -> None:
-    while True:
-        await asyncio.sleep(2)
-        try:
-            await run_in_threadpool(dispatch_due)
-            await run_in_threadpool(dispatch_tests)
-        except Exception:
-            LOGGER.exception("Notification delivery processing failed")
+    global _wake
+    wake = _wake = asyncio.Event()
+    try:
+        while True:
+            wake.clear()
+            try:
+                await asyncio.gather(run_in_threadpool(dispatch_due), run_in_threadpool(dispatch_tests))
+            except Exception:
+                LOGGER.exception("Notification delivery processing failed")
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=2)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        if _wake is wake:
+            _wake = None
 
 
 if __name__ == "__main__":

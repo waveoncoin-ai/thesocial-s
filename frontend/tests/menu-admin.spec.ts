@@ -96,7 +96,7 @@ test("shop order cards show dish photos, quantities, and ordered prices on a pho
   const line = ticket.getByRole("listitem").filter({ hasText: "Kitchen Test Toast" });
   await expect(line).toContainText("×2");
   await expect(line).toContainText("₹145");
-  await expect(line).toContainText("₹72.5 each");
+  await expect(line).toContainText("₹72.50 each");
   await expect(line).toContainText("Serve sauce separately");
   await expect.poll(() => line.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(8);
   await expect(ticket.getByRole("listitem").filter({ hasText: "Masala Potato Wedges" }).getByRole("img", { name: "No dish photo" })).toBeVisible();
@@ -107,6 +107,7 @@ test("shop order cards show dish photos, quantities, and ordered prices on a pho
   await page.reload();
   await expect(line.getByRole("img", { name: "No dish photo" })).toBeVisible();
   await expect(line).toContainText("₹145");
+  await ticket.getByRole("button", { name: "Confirm UPI received" }).click();
   await ticket.getByRole("button", { name: "Accept order" }).click();
   await expect(ticket.getByRole("button", { name: "Mark ready" })).toBeVisible();
 
@@ -136,7 +137,8 @@ test("a shop admin can publish, edit and remove a dish from a phone", async ({ p
   await editor.getByLabel("Description").fill("Fresh sourdough and basil.");
   await editor.getByLabel("Price").fill("129.50");
   await editor.getByLabel("Category").fill("Starters");
-  await editor.getByLabel("Vegetarian").check();
+  await expect(editor.locator('input[name="vegetarian"]')).toHaveCount(0);
+  await expect(editor.getByText("Vegetarian only")).toBeVisible();
   await editor.getByLabel("Dish photo").setInputFiles({ name: "toast.png", mimeType: "image/png", buffer: photo });
   await expect(editor.getByRole("img", { name: "Dish photo preview" })).toBeVisible();
   expect(await editor.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1)).toBe(true);

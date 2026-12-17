@@ -276,3 +276,53 @@ test("customer sees the full-screen acceptance once with reduced motion", async 
     await vendor.close();
   }
 });
+
+
+test("old inbox updates do not replay sound when the app resumes", async ({ page, browser, baseURL }) => {
+  const password = process.env.SHOP_ADMIN_PASSWORD;
+  if (!password) throw new Error("Set SHOP_ADMIN_PASSWORD before running this test.");
+  const member = page.context().request;
+  await signInCustomer(member, "notification-old-sound@example.com");
+  const cart = await member.post(`${prefix}/cart/items`, { data: { product_id: "ember-pizza-1" } });
+  const checkout = await member.post(`${prefix}/checkout/upi`, {
+    data: { key: randomUUID(), expected_total: (await cart.json()).total, shop_id: "ember-pizza" },
+  });
+  expect(checkout.ok()).toBeTruthy();
+  const order = await checkout.json();
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = async function () {
+      await play.call(this);
+      if (this.src.endsWith("/social-alert.wav")) {
+        document.documentElement.dataset.spokenAlerts = String(Number(document.documentElement.dataset.spokenAlerts ?? 0) + 1);
+      }
+    };
+  });
+  const vendor = await browser.newContext({ baseURL });
+  try {
+    expect((await vendor.request.post(`${prefix}/auth/admin`, {
+      data: { email: "ember-pizza@tiffinlane.test", password },
+    })).ok()).toBeTruthy();
+    await page.goto("/orders");
+    await enableSound(page);
+    await expect.poll(() => soundCount(page)).toBe(1);
+    // Simulate a browser thawing after an old order update was missed.
+    await page.route("**/api/v1/notifications", async route => {
+      const upstream = await route.fetch();
+      const body = await upstream.json();
+      body.notifications = body.notifications.map((item: { kind: string; created_at: string }) => item.kind === "accepted"
+        ? { ...item, created_at: new Date(Date.now() - 120000).toISOString() } : item);
+      await route.fulfill({ response: upstream, json: body });
+    });
+    const ticket = `${prefix}/admin/orders/${order.shops[0].id}`;
+    expect((await vendor.request.post(ticket + "/confirm-upi")).ok()).toBeTruthy();
+    expect((await vendor.request.patch(ticket, { data: { status: "accepted" } })).ok()).toBeTruthy();
+    await expect(page.getByRole("button", { name: "Notifications, 1 unread" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: /^Order accepted$/ })).toHaveCount(0);
+    expect(await soundCount(page)).toBe(1);
+    expect((await vendor.request.patch(ticket, { data: { status: "ready" } })).ok()).toBeTruthy();
+    await expect.poll(() => soundCount(page)).toBe(2);
+  } finally {
+    await vendor.close();
+  }
+});

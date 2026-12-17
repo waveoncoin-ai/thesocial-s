@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Beef, ChevronRight, CookingPot, CupSoda, IceCreamBowl, Layers3, Leaf, Pizza, Plus, Search as SearchIcon, Star, Store, Tag, Utensils, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Sandwich, ChevronRight, CookingPot, CupSoda, IceCreamBowl, Layers3, Leaf, Pizza, Plus, Search as SearchIcon, Star, Store, Tag, Utensils, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -16,15 +16,14 @@ import { PaletteGlassButton } from "./ui/palette-glass-button";
 const categories = [
   { name: "All", icon: Layers3 }, { name: "Indian", icon: CookingPot },
   { name: "Pizza", icon: Pizza }, { name: "Chinese", icon: Utensils },
-  { name: "Burgers", icon: Beef }, { name: "Chaat", icon: Leaf },
+  { name: "Burgers", icon: Sandwich }, { name: "Chaat", icon: Leaf },
   { name: "Desserts", icon: IceCreamBowl }, { name: "Drinks", icon: CupSoda },
 ];
 
-function searchUrl(query: string, category: string, veg = false) {
+function searchUrl(query: string, category: string) {
   const params = new URLSearchParams();
   if (query) params.set("q", query);
   if (category !== "All") params.set("category", category);
-  if (veg) params.set("veg", "1");
   return "/shops" + (params.size ? "?" + params.toString() : "");
 }
 
@@ -244,12 +243,11 @@ export function ShopDirectory({ data }: { data: Storefront }) {
   const params = useSearchParams();
   const query = params.get("q") ?? "";
   const category = params.get("category") ?? "All";
-  const veg = params.get("veg") === "1";
-  const hasFilters = Boolean(query || category !== "All" || veg);
+  const hasFilters = Boolean(query || category !== "All");
   const directory = useDirectory();
   const search = useQuery({
-    queryKey: ["search", query, category, veg],
-    queryFn: ({ signal }) => api<Search>(`/search?${new URLSearchParams({ q: query, category: category === "All" ? "" : category, veg: String(veg) })}`, "GET", undefined, signal),
+    queryKey: ["search", query, category],
+    queryFn: ({ signal }) => api<Search>(`/search?${new URLSearchParams({ q: query, category: category === "All" ? "" : category })}`, "GET", undefined, signal),
     enabled: hasFilters,
     staleTime: 30_000,
     placeholderData: keepPreviousData,
@@ -262,22 +260,19 @@ export function ShopDirectory({ data }: { data: Storefront }) {
       if (catLower && shop.cuisine.toLocaleLowerCase() !== catLower) return false;
       const items = directory.data.menus[shop.id]?.products ?? [];
       const matchingItems = items.filter(product => {
-        if (veg && !product.dietary.includes("Vegetarian")) return false;
         if (!needle) return true;
         return `${product.name} ${product.description} ${product.category} ${shop.name} ${shop.cuisine}`.toLocaleLowerCase().includes(needle);
       });
-      if (veg && !matchingItems.length) return false;
       if (!needle) return true;
       return `${shop.name} ${shop.cuisine}`.toLocaleLowerCase().includes(needle) || matchingItems.length > 0;
     });
-  }, [hasFilters, directory.data, category, query, veg]);
+  }, [hasFilters, directory.data, category, query]);
   const shops = hasFilters
     ? (instantFilteredShops ?? search.data?.shops ?? [])
     : (directory.data?.shops ?? data.shops);
   const filterSummary = [
     category !== "All" ? `Cuisine: ${category}` : null,
     query ? `Search: “${query}”` : null,
-    veg ? "Vegetarian" : null,
   ].filter(Boolean).join(" · ");
   const add = useAddItem();
   const [inspecting, setInspecting] = useState<{ product: Product; shop: Shop; showNote?: boolean } | null>(null);
@@ -340,7 +335,6 @@ export function ShopDirectory({ data }: { data: Storefront }) {
                 ) : ordered.length ? (
                   <div className="kitchen-dish-rail">
                     {ordered.map(product => {
-                      const isVeg = product.dietary.includes("Vegetarian");
                       return (
                         <div className="kitchen-dish-card" key={product.id}>
                           <div className="kitchen-dish-media">
@@ -369,7 +363,7 @@ export function ShopDirectory({ data }: { data: Storefront }) {
                             </PaletteGlassButton>
                           </div>
                           <div className="kitchen-dish-title-row">
-                            <span className={`diet-mark ${isVeg ? "veg" : "nonveg"}`} title={isVeg ? "Vegetarian" : "Non-vegetarian"} aria-hidden="true">
+                            <span className="diet-mark veg" title="Vegetarian" aria-hidden="true">
                               <i />
                             </span>
                             <button
@@ -527,7 +521,6 @@ export function ShopMenu({ id }: { id: string }) {
         const items = filtered.filter(product => product.category === group);
         return items.length > 0 && <section key={group} className="menu-group"><SectionHeading title={group} />
           <div className="menu-grid-2">{items.map(product => {
-            const isVeg = product.dietary.includes("Vegetarian");
             const canAdd = product.available && shop.accepting;
             return (
               <article className="menu-card-2" id={`dish-${product.id}`} key={product.id}>
@@ -558,7 +551,7 @@ export function ShopMenu({ id }: { id: string }) {
                   </PaletteGlassButton>
                 </div>
                 <div className="kitchen-dish-title-row">
-                  <span className={`diet-mark ${isVeg ? "veg" : "nonveg"}`} title={isVeg ? "Vegetarian" : "Non-vegetarian"} aria-hidden="true">
+                  <span className="diet-mark veg" title="Vegetarian" aria-hidden="true">
                     <i />
                   </span>
                   <button
@@ -627,7 +620,6 @@ function FoodDetailSheet({
     const el = box.current;
     if (el && !el.open) el.showModal();
   }, []);
-  const isVeg = product.dietary.includes("Vegetarian");
   const totalPrice = product.price + product.options.filter(o => checked.includes(o.id)).reduce((acc, o) => acc + o.price, 0);
 
   return (
@@ -661,7 +653,7 @@ function FoodDetailSheet({
           >
             <div className="food-sheet-header">
               <div className="food-sheet-info">
-                <span className={`diet-mark ${isVeg ? "veg" : "nonveg"}`} title={isVeg ? "Vegetarian" : "Non-vegetarian"} aria-hidden="true">
+                <span className="diet-mark veg" title="Vegetarian" aria-hidden="true">
                   <i />
                 </span>
                 <h2 id="customize-title">{product.name}</h2>

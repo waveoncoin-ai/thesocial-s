@@ -26,6 +26,7 @@ from .commerce import (
     product_json,
     shop_json,
     shop_order_json,
+    vegetarian_labels,
 )
 from .dish_photos import MAX_PHOTO_BASE64, craving_photo, dish_photo
 from .models import (
@@ -87,7 +88,7 @@ class ProductInput(BaseModel):
     description: DishDescription
     category: DishCategory
     price: DishPrice
-    vegetarian: bool = False
+    vegetarian: bool = True  # Compatibility with older clients; always vegetarian.
     available: bool = True
     photo_base64: DishPhoto | None = None
     request_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")] | None = None
@@ -432,9 +433,7 @@ def apply_product_fields(product: Product, body: ProductInput | ProductUpdate) -
     )
     for key, value in fields.items():
         setattr(product, key, value)
-    if body.vegetarian is not None:
-        dietary = [label for label in product.dietary if label != "Vegetarian"]
-        product.dietary = dietary + (["Vegetarian"] if body.vegetarian else [])
+    product.dietary = vegetarian_labels(product.dietary)
     if "photo_base64" in body.model_fields_set:
         return apply_entity_photo(product, body.photo_base64, scope="products")
     return None
@@ -457,7 +456,7 @@ def create_product(body: ProductInput, shop_id: str, request: Request, db: DB):
     if existing:
         return product_json(existing)
     product = Product(
-        id=body.request_id or identifier(), shop_id=shop.id, photo=shop.photo, dietary=[]
+        id=body.request_id or identifier(), shop_id=shop.id, photo=shop.photo, dietary=["Vegetarian"]
     )
     stale_url = apply_product_fields(product, body)
     db.add(product)

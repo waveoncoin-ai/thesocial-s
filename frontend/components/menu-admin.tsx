@@ -117,7 +117,6 @@ function DishEditor({ shop, dish, categories, close, saved }: {
         description: String(form.get("description")).trim(),
         category: String(form.get("category")).trim(),
         price: Math.round(Number(form.get("price")) * 100),
-        vegetarian: form.has("vegetarian"),
         available: form.has("available"),
       };
       const photo = image.file;
@@ -163,7 +162,7 @@ function DishEditor({ shop, dish, categories, close, saved }: {
           {image.error && <Problem message={image.error} />}
         </div>
         <div className="dish-fields">
-          <label className="dish-check"><input type="checkbox" name="vegetarian" defaultChecked={dish?.dietary.includes("Vegetarian")} /> Vegetarian</label>
+          <span className="dish-check"><span className="diet-mark veg" aria-hidden="true"><i /></span> Vegetarian only</span>
           <label className="dish-check"><input type="checkbox" name="available" defaultChecked={dish?.available ?? true} /> Available</label>
         </div>
       </fieldset>

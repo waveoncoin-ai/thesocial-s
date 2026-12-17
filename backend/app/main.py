@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 
@@ -17,7 +18,7 @@ from .db import SessionLocal
 from .notifications import router as notifications
 from .realtime import emit, realtime_relay, router as realtime
 from .request_limits import RequestBodyLimit
-from .web_push import public_key, push_worker
+from .web_push import public_key, push_worker, wake_push_worker
 
 
 def _warm_public_catalog() -> None:
@@ -32,7 +33,15 @@ def _warm_public_catalog() -> None:
 @asynccontextmanager
 async def lifespan(_):
     settings.validate()
-    worker = asyncio.create_task(push_worker()) if public_key() and not settings.external_push_worker else None
+    push_configured = bool(public_key())
+    worker = asyncio.create_task(push_worker()) if push_configured and not settings.external_push_worker else None
+    logger = logging.getLogger(__name__)
+    if not push_configured:
+        logger.warning("Web Push is disabled: configure the VAPID private key and contact on this server.")
+    elif settings.external_push_worker:
+        logger.info("Web Push configured; an external notification worker must be running.")
+    else:
+        logger.info("Web Push configured; API notification worker started.")
     warm = asyncio.create_task(asyncio.to_thread(_warm_public_catalog)) if not settings.external_push_worker else None
     try:
         async with realtime_relay():
@@ -116,6 +125,8 @@ async def web_safety(request: Request, call_next):
     if 200 <= response.status_code < 300:
         change = getattr(request.state, "realtime_change", None)
         if change:
+            if change.get("type") == "order":
+                wake_push_worker()
             emit(change)
     if path.startswith("/api/v1"):
         response.headers.setdefault("Cache-Control", "no-store")

@@ -1,3 +1,4 @@
+import re
 import secrets
 from collections import defaultdict
 
@@ -46,6 +47,13 @@ def shop_json(shop: Shop) -> dict:
     }
 
 
+def vegetarian_labels(labels: list | None) -> list:
+    # Preserve other dietary information, but the food court is vegetarian-only.
+    conflicting = {"vegetarian", "veg", "nonvegetarian", "nonveg", "meat", "egg", "eggs", "containsmeat", "containsegg", "containseggs"}
+    return [label for label in (labels or []) if isinstance(label, str)
+            and re.sub(r"[^a-z]", "", label.casefold()) not in conflicting] + ["Vegetarian"]
+
+
 def product_json(product: Product) -> dict:
     return {
         "id": product.id,
@@ -56,7 +64,7 @@ def product_json(product: Product) -> dict:
         "price": product.price,
         "photo": product.photo,
         "photo_url": resolved_photo_url(product, "products"),
-        "dietary": product.dietary,
+        "dietary": vegetarian_labels(product.dietary),
         "options": product.options,
         "available": product.available,
     }

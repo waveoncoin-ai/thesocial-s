@@ -354,12 +354,12 @@ def search(db: DB, q: str = "", category: str = "", veg: bool = False):
     needle = q.strip().casefold()[:80]
     cat_key = category.strip().casefold()[:80]
     return catalog_response(
-        f"search:{needle}:{cat_key}:{int(veg)}",
-        lambda: search_data(db, needle, cat_key, veg),
+        f"search:{needle}:{cat_key}",
+        lambda: search_data(db, needle, cat_key),
     )
 
 
-def search_data(db: DB, needle: str, category: str, veg: bool):
+def search_data(db: DB, needle: str, category: str):
     needles = [needle] if needle else []
     if len(needle) > 3 and needle.endswith("s"):
         needles.append(needle[:-1])
@@ -379,7 +379,6 @@ def search_data(db: DB, needle: str, category: str, veg: bool):
         p
         for p in products
         if p.shop_id in shop_map
-        and (not veg or "Vegetarian" in p.dietary)
         and (
             not needles
             or any(
@@ -392,8 +391,7 @@ def search_data(db: DB, needle: str, category: str, veg: bool):
     found = [
         shop
         for shop in shop_map.values()
-        if (not veg or shop.id in product_shops)
-        and (
+        if (
             not needles
             or any(term in f"{shop.name} {shop.cuisine}".casefold() for term in needles)
             or shop.id in product_shops

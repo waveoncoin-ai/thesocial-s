@@ -1,4 +1,4 @@
-const CACHE = "the-socials-public-v5";
+const CACHE = "the-socials-public-v6";
 const ASSETS = ["/offline.html", "/menu-sheet.webp", "/the-socials-logo.png", "/social-alert.wav", "/pwa-icon/192"];
 
 self.addEventListener("install", (event) => {
@@ -65,13 +65,13 @@ const orderAlerts = new Map([
 async function pushNotice(data) {
   if (data) {
     try {
-      const { id, kind, href, nonce } = data.json();
+      const { id, kind, href, nonce, createdAt } = data.json();
       if (kind === "test" && typeof nonce === "string" && /^[a-f0-9]{32}$/.test(nonce)) {
         return { nonce, href, title: "The Social's · Test alert", message: "Background order alerts are working on this device." };
       }
       const copy = orderAlerts.get(kind);
       if (copy && Number.isSafeInteger(id) && id > 0) {
-        return { id, href, title: copy[0], message: copy[1] };
+        return { id, href, createdAt, title: copy[0], message: copy[1] };
       }
     } catch {
       // Use the generic alert for an unreadable payload.
@@ -79,18 +79,9 @@ async function pushNotice(data) {
     return;
   }
 
-  // Older subscriptions may still deliver an empty wake-up until they reconnect.
-  try {
-    const response = await fetch("/api/v1/notifications", {
-      credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(1500),
-    });
-    if (response.ok) {
-      const inbox = await response.json();
-      if (inbox.subscribed) return inbox.notifications.find(item => !item.read);
-    }
-  } catch {
-    // An offline device can still display the generic alert.
-  }
+  // A wake-up without an encrypted payload must still display immediately.
+  // Never wait on an authenticated request or replay an old unread notification.
+  return undefined;
 }
 
 async function showAlert(notice, fromTab = false) {
@@ -107,13 +98,17 @@ async function showAlert(notice, fromTab = false) {
       badge: "/pwa-icon/192",
       tag,
       data: { href: orderLink(notice?.href), id: notice?.id },
-      silent: focused,
+      // The operating system decides whether to make a sound. Never suppress
+      // it based on a possibly stale focus state (e.g. a locked phone).
+      silent: false,
+      renotify: false,
+      ...(Number.isFinite(notice?.createdAt) ? { timestamp: notice.createdAt } : {}),
     });
     // A service worker cannot play media. Ask one running window to play the
     // opted-in voice clip. A closed or suspended app still gets the system tone.
-    if (!focused && notice) {
-      const target = clients.find(client => client.focused) ?? clients[0];
-      target?.postMessage({ type: "social-sound", tag, sentAt: Date.now() });
+    if (notice && (!Number.isFinite(notice.createdAt) || Date.now() - notice.createdAt <= 15000)) {
+      const target = clients.find(client => client.focused && client.visibilityState === "visible") ?? clients[0];
+      target?.postMessage({ type: "social-sound", tag, sentAt: Date.now(), createdAt: notice.createdAt });
     }
     if (notice?.nonce) {
       // Acknowledge only after the OS notification request succeeds. Display never depends on the tunnel.
@@ -130,24 +125,30 @@ self.addEventListener("push", event => {
 
 self.addEventListener("message", event => {
   if (event.origin !== self.location.origin || event.data?.type !== "background-order") return;
-  const { id, kind, href } = event.data;
+  const { id, kind, href, createdAt } = event.data;
   const copy = orderAlerts.get(kind);
   if (!copy || !Number.isSafeInteger(id) || id < 1) return;
-  event.waitUntil(showAlert({ id, href, title: copy[0], message: copy[1] }, true));
+  if (Number.isFinite(createdAt) && Date.now() - createdAt > 15000) return;
+  event.waitUntil(showAlert({ id, href, createdAt, title: copy[0], message: copy[1] }, true));
 });
 
 self.addEventListener("pushsubscriptionchange", event => {
-  if (!event.oldSubscription || !event.newSubscription) return;
+  if (!event.oldSubscription) return;
   event.waitUntil((async () => {
     const previous = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(event.oldSubscription.endpoint));
     const device = Array.from(new Uint8Array(previous), byte => byte.toString(16).padStart(2, "0")).join("");
     const response = await fetch("/api/v1/notifications", { credentials: "same-origin", cache: "no-store" });
     if (!response.ok || (await response.json()).push_device !== device) return;
+    const subscription = event.newSubscription ?? (await self.registration.pushManager.getSubscription()) ??
+      (event.oldSubscription.options.applicationServerKey ? await self.registration.pushManager.subscribe({
+        userVisibleOnly: true, applicationServerKey: event.oldSubscription.options.applicationServerKey,
+      }) : null);
+    if (!subscription) return;
     await fetch("/api/v1/notifications/subscription", {
       method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...event.newSubscription.toJSON(), previous_device: device }),
+      body: JSON.stringify({ ...subscription.toJSON(), previous_device: device }),
     });
-  })());
+  })().catch(() => {}));
 });
 
 self.addEventListener("notificationclick", (event) => {

@@ -18,7 +18,7 @@ import { Button } from "./ui/button";
 type Notice = { id: number; kind: string; title: string; message: string; href: string; created_at: string; read: boolean };
 type Inbox = {
   notifications: Notice[]; unread: number; push_key: string | null; subscribed: boolean; push_upgrade: boolean;
-  push_device: string | null; push_account: string; push_test: string | null;
+  push_device: string | null; push_account: string; push_test: string | null; push_error?: string | null;
 };
 const testResults: Record<string, string> = {
   queued: "Switch to another app now. A test alert will arrive in about 10 seconds.",
@@ -33,7 +33,11 @@ const testResults: Record<string, string> = {
 };
 const pushPreference = "socials-push-account";
 const soundPreference = "socials-order-sound";
-const promptPreference = "socials-order-alert-prompt";
+const promptPreference = "socials-background-alert-prompt-v2";
+const LIVE_ALERT_MS = 15000;
+function freshAlert(createdAt: number) {
+  return Number.isFinite(createdAt) && Math.abs(Date.now() - createdAt) <= LIVE_ALERT_MS;
+}
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function browserPermission(): NotificationPermission | "insecure" | "unavailable" {
@@ -63,8 +67,8 @@ async function deviceId(subscription: PushSubscription) {
 }
 
 async function connectDevice(publicKey: string, replace = false) {
-  const registration = await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
-  if (!registration.active) await navigator.serviceWorker.ready;
+  const registered = await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+  const registration = registered.active ? registered : await navigator.serviceWorker.ready;
   const applicationServerKey = appServerKey(publicKey);
   let subscription = await registration.pushManager.getSubscription();
   if (subscription && (replace || !matchesKey(subscription, applicationServerKey))) {
@@ -115,7 +119,7 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
   const [acceptances, setAcceptances] = useState<number[]>([]);
   const bell = useRef<HTMLButtonElement>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
-  const pendingSound = useRef(false);
+  const pendingSound = useRef(0);
   const spoken = useRef(new Set<string>());
   const seen = useRef<Set<number> | null>(null);
   const invited = useRef(false);
@@ -131,12 +135,12 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
   const playAlert = useCallback(async (queueIfBlocked = false) => {
     try {
       await playSocial(audio);
-      pendingSound.current = false;
+      pendingSound.current = 0;
       setSoundProblem("");
       return true;
     } catch (error) {
       const blocked = error instanceof DOMException && error.name === "NotAllowedError";
-      pendingSound.current = queueIfBlocked && blocked;
+      pendingSound.current = queueIfBlocked && blocked ? Date.now() + 5000 : 0;
       setSoundProblem(blocked
         ? "Tap Play test sound to activate sound in this tab."
         : "The sound could not play. Check your browser’s sound settings and try again.");
@@ -156,14 +160,20 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
     audio.current ??= new Audio("/social-alert.wav");
     const receiveSound = (event: MessageEvent) => {
       const data = event.data;
-      if (event.origin !== location.origin || data?.type !== "social-sound" || typeof data.tag !== "string") return;
-      if (!Number.isFinite(data.sentAt) || Math.abs(Date.now() - data.sentAt) > 5000) return;
+      // Some browser engines omit the origin for a service-worker message.
+      // Only accept it from our own same-origin service worker.
+      const source = event.source;
+      const ownWorker = source instanceof ServiceWorker && new URL(source.scriptURL).origin === location.origin
+        && new URL(source.scriptURL).pathname === "/sw.js";
+      if ((!ownWorker && event.origin !== location.origin) || data?.type !== "social-sound" || typeof data.tag !== "string") return;
+      if (!Number.isFinite(data.sentAt) || Math.abs(Date.now() - data.sentAt) > 5000 ||
+          (Number.isFinite(data.createdAt) && !freshAlert(data.createdAt))) return;
       announce(data.tag);
     };
     navigator.serviceWorker?.addEventListener("message", receiveSound);
     const retry = (event: Event) => {
-      if (event.isTrusted && pendingSound.current) {
-        pendingSound.current = false;
+      if (event.isTrusted && pendingSound.current > Date.now() && document.visibilityState === "visible") {
+        pendingSound.current = 0;
         void playAlert(true);
       }
     };
@@ -173,14 +183,14 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
       navigator.serviceWorker?.removeEventListener("message", receiveSound);
       document.removeEventListener("click", retry);
       document.removeEventListener("keydown", retry);
-      pendingSound.current = false;
+      pendingSound.current = 0;
       audio.current?.pause();
     };
   }, [sound, playAlert, announce]);
 
   useEffect(() => {
     setSound(localStorage.getItem(soundPreference) === "on");
-    setSkipPrompt(localStorage.getItem(promptPreference) === "later");
+    setSkipPrompt(localStorage.getItem(`${promptPreference}:${scope}`) === "later");
     setAndroid(/Android/i.test(navigator.userAgent));
     const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     setNeedsHomeScreen(ios && !window.matchMedia("(display-mode: standalone)").matches &&
@@ -190,9 +200,18 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
       setRevision(value => value + 1);
     };
     checkPermission();
+    const resume = () => {
+      if (document.visibilityState === "visible") checkPermission();
+    };
     window.addEventListener("focus", checkPermission);
-    return () => window.removeEventListener("focus", checkPermission);
-  }, []);
+    window.addEventListener("pageshow", checkPermission);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("focus", checkPermission);
+      window.removeEventListener("pageshow", checkPermission);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [scope]);
 
   useEffect(() => {
     if (websocketLive || !("EventSource" in window)) return;
@@ -214,7 +233,8 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
   const account = inbox.data?.push_account;
   const device = inbox.data?.push_device;
   const test = inbox.data?.push_test;
-  const repair = test === "rejected" || test === "expired";
+  const pushError = inbox.data?.push_error;
+  const repair = !!pushError || test === "rejected" || test === "expired" || test === "unconfirmed";
 
   useEffect(() => {
     if (busy) return;
@@ -228,6 +248,7 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
       const optedIn = localStorage.getItem(pushPreference) === owner;
       if (!optedIn && !serverSubscribed) return false;
       const registration = await navigator.serviceWorker.getRegistration();
+      if (registration) void registration.update().catch(() => {});
       let subscription = await registration?.pushManager.getSubscription();
       if (!active) return false;
       if (!subscription || !matchesKey(subscription, appServerKey(publicKey))) {
@@ -280,21 +301,27 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
     seen.current = new Set(notices.map(item => item.id));
     if (!previous) return;
     const updates = notices.filter(item => !previous.has(item.id));
-    const [newest] = updates;
-    if (!newest) return;
+    if (!updates.length) return;
     void client.invalidateQueries({ queryKey: [vendor ? "dashboard" : "orders"] });
+    const fresh = updates.filter(item => !item.read && freshAlert(Date.parse(item.created_at)));
     if (!vendor) {
       void client.invalidateQueries({ queryKey: ["order"] });
-      const accepted = updates.filter(item => item.kind === "accepted" && !item.read).reverse().map(item => item.id);
+      const accepted = fresh.filter(item => item.kind === "accepted").reverse().map(item => item.id);
       if (accepted.length) setAcceptances(queue => [...queue, ...accepted]);
     }
-    if (document.visibilityState === "hidden" && linked && permission === "granted" && serverSubscribed) {
+    const [newest] = fresh;
+    if (!newest) return;
+    if (document.visibilityState === "hidden" && linked && permission === "granted") {
       // Android can keep a tab alive briefly after switching apps. If it does, provide
       // a system alert even when delivery through the push gateway is delayed.
-      for (const { id, kind, href, read } of updates) {
-        if (!read) navigator.serviceWorker.controller?.postMessage({ type: "background-order", id, kind, href });
+      const worker = navigator.serviceWorker.controller;
+      if (worker) {
+        for (const { id, kind, href, created_at } of fresh) {
+          worker.postMessage({ type: "background-order", id, kind, href, createdAt: Date.parse(created_at) });
+        }
+        // If the tab is still running, play immediately as well; the matching
+        // service-worker message is deduplicated by the event tag.
       }
-      return;
     }
     announce(`order-event-${newest.id}`);
     if (document.visibilityState !== "visible" || (!vendor && newest.kind === "accepted")) return;
@@ -309,31 +336,31 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
       },
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inbox.data, client, router, vendor, announce, linked, permission, serverSubscribed]);
+  }, [inbox.data, client, router, vendor, announce, linked, permission]);
 
   const unread = inbox.data?.unread ?? 0;
   const subscribed = linked && serverSubscribed && permission === "granted";
-  const offerSetup = !skipPrompt && !checkingDevice && !needsHomeScreen &&
-    (permission === "default" || (permission === "granted" && !serverSubscribed)) && pushKey && !open;
+  const needsAlerts = !!pushKey && !!account && !checkingDevice && (!subscribed || repair);
+  const offerSetup = (vendor || !skipPrompt) && needsAlerts && !open;
 
   useEffect(() => {
     if (!offerSetup || invited.current) return;
     invited.current = true;
-    toast("Get order alerts", {
-      description: "Turn on browser alerts for live order updates.",
+    toast("Enable background order alerts", {
+      description: vendor ? "Without this, your shop will miss orders when the app is closed." : "Receive order notifications even when you leave the app.",
       action: {
         label: "Set up",
         onAction: () => {
-          localStorage.setItem(promptPreference, "later");
+          localStorage.setItem(`${promptPreference}:${scope}`, "later");
           setSkipPrompt(true);
           setOpen(true);
         },
       },
     });
-  }, [offerSetup]);
+  }, [offerSetup, vendor, scope]);
 
   async function changeSound(enable = !sound) {
-    pendingSound.current = false;
+    pendingSound.current = 0;
     if (!enable) {
       audio.current?.pause();
       setSound(false);
@@ -353,7 +380,7 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
   }
 
   function testSound() {
-    pendingSound.current = false;
+    pendingSound.current = 0;
     void playAlert();
   }
 
@@ -421,6 +448,7 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
         size="lg"
         className="notification-bell w-12 px-0"
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
+        title={needsAlerts ? "Background alerts not connected — enable notifications" : "Notifications"}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={showInbox}
@@ -428,6 +456,7 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
         <Bell size={18} aria-hidden="true" />
       </GlassButton>
       {unread > 0 && <span className="notification-badge" aria-hidden="true">{Math.min(unread, 99)}</span>}
+      {needsAlerts && <span className="notification-setup-badge" role="status" aria-label="Background alerts need setup">Alerts off</span>}
     </span>
     {open && <EditorSheet title="Notifications" pending={false} close={close}>
       <section className="notification-settings" aria-label="Alert settings">
@@ -439,10 +468,11 @@ function NotificationCenter({ scope, vendor }: { scope: string; vendor: boolean 
             : permission === "denied" ? "Allow notifications in your browser and phone settings."
             : permission === "insecure" ? "Open this app over HTTPS to turn on background alerts."
             : permission === "unavailable" ? "Use a supported browser or open the Home Screen app on iPhone."
-            : subscribed && !repair ? "Connected on this device. Test it while using another app."
+            : repair ? "This device needs to reconnect to receive background alerts reliably."
+            : subscribed ? "Connected on this device. Test it while using another app."
             : pushKey ? "Get a pop-up for order updates when this app is closed."
             : "Browser alerts need a Web Push key on this server."}</p>
-          {subscribed && test && <p role="status" className="notification-test-result">{testResults[test]}</p>}
+          {subscribed && (pushError || test) && <p role="status" className="notification-test-result">{testResults[pushError ?? test ?? ""]}</p>}
         </div>
         {!inbox.isPending && !needsHomeScreen && (permission === "granted" || permission === "default") && pushKey && account &&
           <div className="notification-actions">

@@ -206,3 +206,36 @@ def test_web_push_encryption_matches_rfc_8291(monkeypatch):
         "bI_0LpXMuGvnzQ"
     )
     assert web_push.encrypt_payload(plaintext, *web_push.receiver_keys(RECEIVER_PUBLIC, RECEIVER_AUTH)) == expected
+
+
+def test_rejected_device_reports_reconnect_and_does_not_block_other_devices(customer, monkeypatch):
+    sent = []
+    monkeypatch.setattr(web_push, "settings", replace(web_push.settings, push_subject="mailto:alerts@example.test"))
+    web_push.credentials.cache_clear()
+    try:
+        with TestClient(app, base_url="https://testserver") as first, TestClient(app, base_url="https://testserver") as second:
+            for client, name in [(first, "expired-device"), (second, "working-device")]:
+                shop_login(client, "ember-pizza")
+                body = {"endpoint": "https://fcm.googleapis.com/fcm/send/" + name,
+                        "keys": {"p256dh": RECEIVER_PUBLIC, "auth": RECEIVER_AUTH}}
+                assert client.put(f"{INBOX}/subscription", json=body).status_code == 200
+            def send(endpoint, notice_id, body):
+                sent.append(endpoint)
+                return 410 if endpoint.endswith("expired-device") else 201
+            monkeypatch.setattr(web_push, "send_push", send)
+            place_order(customer)
+            web_push.dispatch_due()
+            assert len(sent) == 2
+            assert first.get(INBOX).json()["push_error"] == "expired"
+            assert second.get(INBOX).json()["push_error"] is None
+            assert first.post(f"{INBOX}/test").status_code == 409
+            with SessionLocal() as db:
+                assert db.scalar(select(func.count()).select_from(PushDelivery)) == 0
+            new = {"endpoint": "https://fcm.googleapis.com/fcm/send/reconnected-device", "keys": {"p256dh": RECEIVER_PUBLIC, "auth": RECEIVER_AUTH}}
+            assert first.put(f"{INBOX}/subscription", json=new).status_code == 200
+            assert first.get(INBOX).json()["push_error"] is None
+            place_order(customer)
+            web_push.dispatch_due()
+            assert len(sent) == 4 and sent.count(new["endpoint"]) == 1
+    finally:
+        web_push.credentials.cache_clear()

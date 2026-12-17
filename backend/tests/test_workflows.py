@@ -379,3 +379,30 @@ def test_catalog_search_and_origin_checks(customer):
     )
     assert cross_site_action.status_code == 403
     assert customer.get(f"{P}/cart").json()["count"] == 0
+
+
+def test_all_menu_items_are_vegetarian_even_for_legacy_clients(customer):
+    from app.models import Product
+    from sqlalchemy.exc import IntegrityError
+    import pytest
+
+    fields = {"name": "Vegetarian policy test", "description": "Fresh vegetarian dish", "category": "Sides", "price": 5000}
+    path = f"{P}/admin/shops/ember-pizza/products"
+    with admin("ember-pizza@tiffinlane.test", "test-shop-pass") as vendor, admin("super@tiffinlane.test", "test-admin-pass") as superadmin:
+        for staff, body in [(vendor, fields), (superadmin, fields | {"vegetarian": False})]:
+            result = staff.post(path, json=body)
+            assert result.status_code == 201, result.text
+            dish = result.json()
+            assert "Vegetarian" in dish["dietary"]
+            edited = staff.patch(f"{P}/admin/products/{dish['id']}", json={"vegetarian": False})
+            assert edited.status_code == 200 and "Vegetarian" in edited.json()["dietary"]
+            with SessionLocal() as db:
+                product = db.get(Product, dish["id"])
+                assert "Vegetarian" in product.dietary
+                product.dietary = []
+                with pytest.raises(IntegrityError):
+                    db.flush()
+                db.rollback()
+        menu = customer.get(f"{P}/shops/ember-pizza").json()["products"]
+        assert menu and all("Vegetarian" in item["dietary"] for item in menu)
+        assert customer.get(f"{P}/search?q=Vegetarian+policy+test").json() == customer.get(f"{P}/search?q=Vegetarian+policy+test&veg=true").json()
