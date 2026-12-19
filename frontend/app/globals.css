@@ -171,6 +171,9 @@ svg { flex-shrink:0; }
 .kitchen-head { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
 .kitchen-head-copy { display:grid; gap:4px; min-width:0; flex:1; }
 .kitchen-head-copy h2 { font-family:var(--sans); font-size:20px; font-weight:800; letter-spacing:-.025em; line-height:1.15; color:#111827; }
+.kitchen-title-link { display:inline-flex; align-items:center; gap:8px; max-width:100%; min-width:0; }
+.kitchen-title-link > span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.kitchen-logo { width:28px; height:28px; flex:none; border-radius:8px; border:1px solid var(--border); background-color:#ffffff; object-fit:cover; }
 .kitchen-head-copy h2 a:hover { text-decoration:underline; text-underline-offset:3px; }
 .kitchen-meta { display:flex; align-items:center; gap:5px; font-size:12.5px; font-weight:550; color:#374151; min-width:0; }
 .kitchen-star { display:inline-grid; place-items:center; width:17px; height:17px; border-radius:50%; background:#15803d; color:#ffffff; flex:none; }
@@ -376,9 +379,6 @@ svg { flex-shrink:0; }
 .order-card-bill small { font-size:10.5px; color:var(--soft); text-transform:uppercase; letter-spacing:.04em; }
 .order-card-bill strong { font-size:15px; font-weight:800; }
 .tracking-summary { font-family:var(--sans); }
-.pickup { background:var(--header); color:var(--header-foreground); padding:15px; border-radius:var(--radius); display:grid; gap:4px; font-family:var(--sans); }
-.pickup strong { font-size:33px; letter-spacing:.15em; font-variant-numeric:tabular-nums; line-height:1; }
-.pickup p { font-size:13px; }
 .track-card { display:grid; gap:10px; font-family:var(--sans); }
 .track-card-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
 .track-card-head .eyebrow { display:inline-flex; align-items:center; gap:4px; margin-bottom:3px; }
@@ -757,3 +757,10 @@ svg { flex-shrink:0; }
 .dish-quantity button:active:not(:disabled) { background:color-mix(in srgb,var(--primary) 75%,var(--primary-foreground)); }
 .dish-quantity button:focus-visible { outline-offset:-3px; }
 .dish-quantity span { text-align:center; min-width:0; }
+
+/* Keep the Orders page visible even on the first uncached request. */
+.order-card-skeleton { min-height:88px; pointer-events:none; }
+.order-card-skeleton > span { display:block; border-radius:10px; background:var(--tint); opacity:.85; }
+.order-card-skeleton > span:first-child { width:47px; height:47px; }
+.order-card-skeleton > span:nth-child(2) { width:80%; height:38px; }
+.order-card-skeleton > span:last-child { width:46px; height:24px; }

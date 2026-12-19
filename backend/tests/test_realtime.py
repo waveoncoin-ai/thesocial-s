@@ -63,10 +63,9 @@ def test_realtime_catalog_and_order_scope(customer):
         assert vendor.post(f"{path}/confirm-upi").json()["status"] == "accepted"
         for ws in (customer_ws, vendor_ws, owner_ws):
             assert receive_change(ws) == {"type": "order"}
-        for status in ("ready", "completed"):
-            assert vendor.patch(path, json={"status": status, "pickup_code": order["pickup_code"]}).status_code == 200
-            for ws in (customer_ws, vendor_ws, owner_ws):
-                assert receive_change(ws) == {"type": "order"}
+        assert vendor.patch(path, json={"status": "ready"}).status_code == 200
+        for ws in (customer_ws, vendor_ws, owner_ws):
+            assert receive_change(ws) == {"type": "order"}
 
         # A marker event must be the next message for guests and other shops;
         # never any of the private order events above.

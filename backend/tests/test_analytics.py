@@ -27,7 +27,7 @@ def test_order_analytics_separates_paid_pending_and_unrecorded_and_scopes_by_sho
         def ticket(label, shop, placed, subtotal, discount=0, payment="unrecorded", quantity=1, order=None):
             if order is None:
                 order = Order(user_id=user.id, created_at=placed, checkout_key=label, subtotal=subtotal,
-                              discount=discount, total=subtotal - discount, pickup_code="118011")
+                              discount=discount, total=subtotal - discount)
                 db.add(order)
                 db.flush()
             db.add(ShopOrder(

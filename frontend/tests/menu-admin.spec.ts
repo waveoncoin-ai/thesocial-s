@@ -91,7 +91,7 @@ test("shop order cards show dish photos, quantities, and ordered prices on a pho
   const order = await placed.json();
   await page.setViewportSize({ width: 320, height: 780 });
   await page.goto("/vendor-admin");
-  const ticket = page.getByRole("region", { name: `Order #${order.id.slice(0, 6).toUpperCase()}` });
+  const ticket = page.getByRole("region", { name: `Order #${String(order.order_number).padStart(3, "0")}` });
   await expect(ticket).toBeVisible({ timeout: 15000 });
   const line = ticket.getByRole("listitem").filter({ hasText: "Kitchen Test Toast" });
   await expect(line).toContainText("×2");

@@ -17,7 +17,7 @@ from .commerce import (
     craving_json,
     offer_json,
     order_json,
-    orders_json,
+    customer_orders_json,
     product_json,
     quote,
     shop_json,
@@ -148,6 +148,7 @@ class ShopCheckoutInput(OrderInput):
 
 def auth_json(user: User) -> dict:
     return {
+        "id": user.id,
         "role": user.role,
         "name": user.name,
         "email": user.email,
@@ -411,8 +412,14 @@ def search_data(db: DB, needle: str, category: str):
 
 
 @api.get("/auth/me")
-def me(request: Request, db: DB):
-    return auth_json(actor(db, request, allow_password_change=True))
+def me(request: Request, db: DB, include_orders: bool = False):
+    user = actor(db, request, allow_password_change=True)
+    data = auth_json(user)
+    # A direct Orders load can bootstrap identity and its private history in
+    # one HTTP request. Staff accounts never receive customer order history.
+    if include_orders and user.role == "customer" and not user.password_change_required:
+        data["orders"] = customer_orders_json(db, user.id)
+    return data
 
 
 def require_deliverable_email(email: str) -> None:
@@ -707,13 +714,14 @@ def place_order(
         else f"{payment_method}-checkout:{body.key}"
     )
     identity = (Order.user_id == user.id, Order.checkout_key == key)
+    # Lock the existing cart before checking idempotency once. Waiting retries
+    # then see the committed order without another sequential database read.
+    cart = cart_for(db, request, response, lock=True)
     existing = db.scalar(select(Order).where(*identity))
     if existing:
         return order_json(db, existing, payment_links=True)
-    cart = cart_for(db, request, response, create=True)
-    existing = db.scalar(select(Order).where(*identity))
-    if existing:
-        return order_json(db, existing, payment_links=True)
+    if cart is None:
+        raise HTTPException(409, "This cart is empty.")
     totals = quote(db, cart, shop_id=shop_id)
     if len(totals["groups"]) > 1:
         raise HTTPException(409, "Choose a shop cart to check out.")
@@ -738,7 +746,6 @@ def place_order(
         subtotal=totals["subtotal"],
         discount=totals["discount"],
         total=totals["total"],
-        pickup_code=f"{secrets.randbelow(10_000):04}",
     )
     try:
         db.add(order)
@@ -756,7 +763,7 @@ def place_order(
         )
         db.add(ticket)
         db.flush()
-        notify_vendor(db, ticket)
+        notify_vendor(db, ticket, order.order_number)
         purchased = {line["id"] for line in group["items"]}
         cart.items = [line for line in cart.items if line["id"] not in purchased]
         db.commit()
@@ -767,16 +774,14 @@ def place_order(
         if existing:
             return order_json(db, existing, payment_links=True)
         raise
-    return order_json(db, order, payment_links=True)
+    # The committed ticket is already loaded; don't query Supabase again.
+    return order_json(db, order, payment_links=True, children=[ticket])
 
 
 @api.get("/orders")
 def orders(request: Request, db: DB):
     user = actor(db, request, {"customer"})
-    rows = db.scalars(
-        select(Order).where(Order.user_id == user.id).order_by(Order.created_at.desc()).limit(50)
-    ).all()
-    return orders_json(db, rows)
+    return customer_orders_json(db, user.id)
 
 
 @api.get("/orders/{order_id}")

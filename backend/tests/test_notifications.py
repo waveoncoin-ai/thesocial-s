@@ -74,7 +74,7 @@ def test_vendor_and_customer_get_only_their_order_notifications(customer):
             db.get(OrderNotification, notice["id"]).href = "/admin"
             db.commit()
         assert vendor.get(INBOX).json()["notifications"][0]["href"] == "/vendor-admin"
-        assert order["id"][:6].upper() in notice["message"]
+        assert f"#{order['order_number']:03d}" in notice["message"]
         assert other.get(INBOX).json()["unread"] == 0
         assert other.post(f"{INBOX}/{notice['id']}/read").status_code == 404
         assert customer.get(INBOX).json()["notifications"] == []
@@ -85,18 +85,18 @@ def test_vendor_and_customer_get_only_their_order_notifications(customer):
         assert vendor.post(
             f"{P}/admin/orders/{ticket}/confirm-upi", json={"bank_reference": "PUSHFLOW001"}
         ).status_code == 200
-        for status in ["accepted", "ready", "completed"]:
-            payload = {"status": status, "pickup_code": order["pickup_code"]}
+        for status in ["accepted", "ready"]:
+            payload = {"status": status}
             for _ in range(2):
                 response = vendor.patch(f"{P}/admin/orders/{ticket}", json=payload)
                 assert response.status_code == 200, response.text
 
         feed = customer.get(INBOX).json()
-        assert feed["unread"] == 3
-        assert [item["kind"] for item in feed["notifications"]] == ["completed", "ready", "accepted"]
+        assert feed["unread"] == 2
+        assert [item["kind"] for item in feed["notifications"]] == ["ready", "accepted"]
         assert {item["href"] for item in feed["notifications"]} == {f"/orders/{order['id']}"}
         accepted = feed["notifications"][-1]
-        assert accepted["title"] == "Your order was accepted"
+        assert accepted["title"] == "Order received"
         with SessionLocal() as db:
             legacy_notice = db.get(OrderNotification, accepted["id"])
             legacy_notice.kind = "preparing"

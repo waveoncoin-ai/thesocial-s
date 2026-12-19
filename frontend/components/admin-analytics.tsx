@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ApiError, api, rupees, statusLabel, type AnalyticsPeriod, type AnalyticsProduct, type AnalyticsReport, type Shop } from "@/lib/api";
+import { ApiError, api, orderReference, rupees, statusLabel, type AnalyticsPeriod, type AnalyticsProduct, type AnalyticsReport, type Shop } from "@/lib/api";
 import { Pending, Problem } from "./shared";
 
 const periods: { id: AnalyticsPeriod; label: string }[] = [
@@ -155,7 +155,7 @@ function RecentOrders({ orders, showShop }: { orders: AnalyticsReport["recent"];
     <div className="analytics-section-heading"><h2>Recent orders</h2></div>
     {orders.length ? <ul className="analytics-orders">
       {orders.map(order => <li key={order.id}>
-        <div><strong>#{order.order_id.slice(0, 6).toUpperCase()}</strong>
+        <div><strong>#{orderReference(order.order_number, order.order_id)}</strong>
           {showShop && <small>{order.shop_name}</small>}
           <small>{placedFormat.format(new Date(order.placed_at))} · {statusLabel[order.status]}</small>
         </div>

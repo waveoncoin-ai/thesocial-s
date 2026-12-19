@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/v1/notifications")
 DB = Annotated[Session, Depends(database)]
 RECIPIENTS = {"customer", "shop_admin"}
 CUSTOMER_UPDATES = {
-    "accepted": ("Your order was accepted", "{shop} accepted your order."),
+    "accepted": ("Order received", "{shop} received your order."),
     "ready": ("Your order is ready", "Pick up your order from {shop}, stand {stall}."),
     "completed": ("Your order has been collected", "Your order from {shop} is complete."),
 }
@@ -54,11 +54,11 @@ def _publish(db: Session, ticket: ShopOrder, recipient_id: str, kind: str, title
     enqueue_push(db, notice)
 
 
-def notify_vendor(db: Session, ticket: ShopOrder) -> None:
+def notify_vendor(db: Session, ticket: ShopOrder, order_number: int) -> None:
     vendors = db.scalars(select(User.id).where(
         User.role == "shop_admin", User.active.is_(True), User.shop_id == ticket.shop_id
     )).all()
-    reference = ticket.order_id[:6].upper()
+    reference = f"{order_number:03d}"
     message = f"Order #{reference} is awaiting UPI confirmation." if payment_pending(ticket) else f"Order #{reference} is in your order queue."
     for vendor_id in vendors:
         _publish(db, ticket, vendor_id, "new_order", "New order received", message, VENDOR_ADMIN_PATH)
@@ -68,11 +68,14 @@ def notify_customer(db: Session, ticket: ShopOrder) -> str | None:
     update_text = CUSTOMER_UPDATES.get(ticket.status)
     if not update_text:
         return None
-    owner_id = db.scalar(select(Order.user_id).where(Order.id == ticket.order_id))
-    if owner_id:
+    parent = db.execute(select(Order.user_id, Order.order_number).where(Order.id == ticket.order_id)).one_or_none()
+    if parent:
+        owner_id, number = parent
         title, message = update_text
-        _publish(db, ticket, owner_id, ticket.status, title, message.format(shop=ticket.shop_name, stall=ticket.stall), f"/orders/{ticket.order_id}")
-    return owner_id
+        message = f"Order #{number:03d}: " + message.format(shop=ticket.shop_name, stall=ticket.stall)
+        _publish(db, ticket, owner_id, ticket.status, title, message, f"/orders/{ticket.order_id}")
+        return owner_id
+    return None
 
 
 def _scope(user: User):

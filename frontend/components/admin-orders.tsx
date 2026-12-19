@@ -3,21 +3,22 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Banknote, Check, ClipboardList, PhoneCall, Smartphone, UserRound, Utensils } from "lucide-react";
 import { useId, useMemo, useState } from "react";
-import { api, formatIndianPhone, rupees, statusLabel, telPhoneHref, type Dashboard, type Line, type Product, type ShopOrder, type Status } from "@/lib/api";
+import { api, formatIndianPhone, orderReference, orderBusinessDay, rupees, statusLabel, telPhoneHref, type Dashboard, type Line, type Product, type ShopOrder, type Status } from "@/lib/api";
 import { DishPhoto, Empty, Problem } from "./shared";
 import { Button } from "./ui/button";
 
 const nextStatus: Partial<Record<Status, { status: Status; label: string }>> = {
-  received: { status: "accepted", label: "Accept order" },
+  received: { status: "accepted", label: "Order received" },
   accepted: { status: "ready", label: "Mark ready" },
-  ready: { status: "completed", label: "Confirm collection" },
 };
+
+const isOrderDone = (order: ShopOrder) => order.status === "ready" || order.status === "completed";
 
 export function OrderQueue({ dashboard, showShop }: { dashboard: Dashboard; showShop: boolean }) {
   const [filter, setFilter] = useState<"open" | "completed">("open");
   const products = useMemo(() => new Map(dashboard.products.map(product => [product.id, product])), [dashboard.products]);
-  const active = dashboard.orders.filter(order => order.status !== "completed");
-  const completed = dashboard.orders.filter(order => order.status === "completed");
+  const active = dashboard.orders.filter(order => !isOrderDone(order));
+  const completed = dashboard.orders.filter(isOrderDone);
   const orders = filter === "open" ? active : completed;
 
   return <div className="stack">
@@ -32,7 +33,7 @@ export function OrderQueue({ dashboard, showShop }: { dashboard: Dashboard; show
     {orders.length ? <div className="stack">{orders.map(order =>
       <Ticket key={order.id} order={order} products={products} showShop={showShop} />
     )}</div> : <Empty icon={<ClipboardList />} title={filter === "open" ? "No open orders" : "No completed orders"}
-      body={filter === "open" ? "New orders appear here after checkout." : "Orders appear here after collection."} />}
+      body={filter === "open" ? "New orders appear here after checkout." : "Orders appear here after they are marked ready."} />}
   </div>;
 }
 
@@ -64,7 +65,6 @@ function Ticket({ order, products, showShop }: {
 }) {
   const client = useQueryClient();
   const headingId = useId();
-  const [code, setCode] = useState("");
   const awaitingPayment = order.payment_status === "pending";
   const isUpi = order.payment_status === "pending" || order.payment_status === "confirmed";
   const orderTotal = order.subtotal - order.discount;
@@ -82,7 +82,7 @@ function Ticket({ order, products, showShop }: {
     void client.invalidateQueries({ queryKey: ["analytics"] });
   };
   const update = useMutation({
-    mutationFn: () => api<ShopOrder>(`/admin/orders/${order.id}`, "PATCH", { status: action?.status, pickup_code: code }),
+    mutationFn: () => api<ShopOrder>(`/admin/orders/${order.id}`, "PATCH", { status: action?.status }),
     onSuccess: refresh,
   });
   const confirmUpi = useMutation({
@@ -90,10 +90,19 @@ function Ticket({ order, products, showShop }: {
     onSuccess: refresh,
   });
 
+  const statusText = awaitingPayment
+    ? "Awaiting UPI payment"
+    : order.status === "accepted"
+      ? "Order received"
+      : order.status === "received"
+        ? "New order"
+        : statusLabel[order.status];
+
   return <section className="surface ticket" aria-labelledby={headingId}>
     <header className="ticket-head">
       <div>
-        <h2 id={headingId}>Order #{order.order_id.slice(0, 6).toUpperCase()}</h2>
+        <h2 id={headingId}>Order #{orderReference(order.order_number, order.order_id)}</h2>
+        {order.business_date && <small className="subtle">{orderBusinessDay(order.business_date)}</small>}
         {showShop && <p>{order.shop_name} · Stand {order.stall}</p>}
       </div>
       <div className="ticket-badges">
@@ -102,7 +111,7 @@ function Ticket({ order, products, showShop }: {
           {order.payment_status === "confirmed" ? "Paid via UPI" : isUpi ? "UPI" : "Cash"}
         </span>
         <span className={`status ticket-status ${awaitingPayment ? "awaiting-payment" : order.status}`}>
-          {awaitingPayment ? "Awaiting UPI payment" : statusLabel[order.status]}
+          {statusText}
         </span>
       </div>
     </header>
@@ -160,13 +169,9 @@ function Ticket({ order, products, showShop }: {
         <div><dt>Payment note</dt><dd>{order.id.slice(0, 8).toUpperCase()}</dd></div>
       </dl>
       {confirmUpi.error && <Problem message={confirmUpi.error.message} />}
-      <Button type="submit" disabled={confirmUpi.isPending}>{confirmUpi.isPending ? "Confirming…" : "Confirm UPI & accept order"}</Button>
+      <Button type="submit" disabled={confirmUpi.isPending}>{confirmUpi.isPending ? "Confirming…" : "UPI payment & order received"}</Button>
     </form>}
     {action && !awaitingPayment && <form className="stack" onSubmit={event => { event.preventDefault(); update.mutate(); }}>
-      {action.status === "completed" && <label className="form-field">Collection code
-        <input required pattern="[0-9]{4}" minLength={4} maxLength={4} inputMode="numeric" autoComplete="off"
-          placeholder="4-digit code" value={code} onChange={event => setCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 4))} />
-      </label>}
       {update.error && <Problem message={update.error.message} />}
       <Button type="submit" disabled={update.isPending}>{update.isPending ? "Updating…" : action.label}</Button>
     </form>}

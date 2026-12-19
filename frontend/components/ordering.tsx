@@ -4,10 +4,10 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Banknote, CheckCircle2, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, formatIndianPhone, indianDigits, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
-import { useCart, useUpdateCartQuantity, useUser } from "@/lib/queries";
+import { api, ApiError, formatIndianPhone, indianDigits, orderReference, orderPlacedAt, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
+import { customerOrderScope, orderDetailKey, orderHistoryKey, setSessionUser, useCart, useOrderHistory, useUpdateCartQuantity, useUser } from "@/lib/queries";
+import { navigateStorefront } from "@/lib/storefront-navigation";
 import { broadcastCartChange, useCartClient } from "./cart-provider";
 import { Checkbox } from "./liquid-glass/controls/Checkbox";
 import { GlassInput, GlassInputError } from "./liquid-glass/glass-input";
@@ -160,9 +160,9 @@ export function CustomerLogin({ destination }: { destination: string }) {
   });
   const verify = useMutation({
     mutationFn: () => api<User>("/auth/email-code/verify", "POST", { ...identity, code }),
-    onSuccess: user => {
+    onSuccess: async user => {
       persistProfile();
-      client.setQueryData(["user"], user);
+      await setSessionUser(client, user);
       window.history.replaceState(null, "", destination);
       window.scrollTo(0, 0);
     },
@@ -307,7 +307,6 @@ function checkoutKey(cart: CartGroup, method: "cash" | "upi") {
 }
 
 export function Checkout({ shopId }: { shopId?: string }) {
-  const router = useRouter();
   const client = useQueryClient();
   const cartClient = useCartClient();
   const cart = useCart();
@@ -321,17 +320,34 @@ export function Checkout({ shopId }: { shopId?: string }) {
       }),
     onError: () => { void cart.refetch(); },
     onSuccess: (order, { method }) => {
-      client.setQueryData(["order", order.id], order);
+      if (customerOrderScope(user.data)) {
+        client.setQueryData(orderDetailKey(user.data, order.id), order);
+        // A successful checkout is an authoritative new order; insert it into
+        // an already-loaded history rather than waiting for a second read.
+        client.setQueryData<Order[]>(orderHistoryKey(user.data), previous => previous
+          ? [order, ...previous.filter(item => item.id !== order.id)].slice(0, 50) : undefined);
+      }
+      // The storefront reads its route from the URL. No server navigation is
+      // needed after checkout: the private cache already holds the saved order.
+      const destination = method === "upi" && order.shops.some(shop => shop.payment_status === "pending")
+        ? `/checkout?pay=${encodeURIComponent(order.id)}` : `/orders/${encodeURIComponent(order.id)}`;
+      window.history.replaceState(null, "", destination);
+      window.scrollTo(0, 0);
       broadcastCartChange();
       void cartClient.invalidateQueries({ queryKey: ["cart"] });
       void client.invalidateQueries({ queryKey: ["orders"] });
-      if (method === "upi" && order.shops.some(shop => shop.payment_status === "pending")) {
-        router.replace(`/checkout?pay=${order.id}`);
-      } else {
-        router.replace(`/orders/${order.id}`);
-      }
     },
   }, cartClient);
+  if ((pay.isPending || pay.isSuccess) && pay.variables?.method === "upi" && pay.variables.group.total > 0) {
+    // Immediate feedback, without a payable QR before the order is saved.
+    return <>
+      <PageTitle title="Pay via UPI" />
+      <section className="surface stack upi-card" aria-busy="true">
+        <h2>{pay.variables.group.shop.name}</h2>
+        <Pending label="Preparing your secure payment." />
+      </section>
+    </>;
+  }
   if (cart.isAdding || cart.isSyncing) return <Pending label="Saving your cart…" />;
   if (cart.isPending || user.isPending) return <Pending />;
   if (cart.error || user.error) return <Problem message={(cart.error || user.error)?.message ?? ""} retry={() => { void cart.refetch(); void user.refetch(); }} />;
@@ -418,12 +434,13 @@ export function Checkout({ shopId }: { shopId?: string }) {
 function OrderCard({ order }: { order: Order }) {
   const totalQty = order.shops.reduce((sum, shop) => sum + shop.items.reduce((s, line) => s + line.quantity, 0), 0);
   const summary = order.shops.flatMap(shop => shop.items.map(line => `${line.quantity}× ${line.name}`)).join(", ");
-  return <Link href={`/orders/${order.id}`} className="surface order-card">
+  return <Link href={`/orders/${order.id}`} prefetch={false}
+    onNavigate={event => navigateStorefront(event, `/orders/${order.id}`)} className="surface order-card">
     <span className="order-icon"><ReceiptText size={22} /></span>
     <span className="order-card-body">
-      <strong>Order #{order.id.slice(0, 6).toUpperCase()}</strong>
+      <strong>Order #{orderReference(order.order_number, order.id)}</strong>
       {order.shops.some(shop => shop.payment_status === "pending") && <small>UPI payment pending</small>}
-      <small>{order.shops.map(shop => shop.shop_name).join(" · ")}</small>
+      <small>{order.shops.map(shop => shop.shop_name).join(" · ")} · {orderPlacedAt(order.created_at)}</small>
       <small className="order-card-items">{totalQty} {totalQty === 1 ? "item" : "items"} · {summary}</small>
     </span>
     <span className="order-card-bill">
@@ -434,27 +451,71 @@ function OrderCard({ order }: { order: Order }) {
 }
 
 export function Orders({ id, paymentView = false }: { id?: string; paymentView?: boolean }) {
-  const cart = useCart();
+  return id ? <OrderDetails id={id} paymentView={paymentView} /> : <OrderHistory />;
+}
+
+function OrderHistory() {
   const user = useUser();
   const live = useRealtimeConnected();
-  const result = useQuery<Order | Order[]>({
-    queryKey: id ? ["order", id] : ["orders"],
-    queryFn: () => id ? api<Order>(`/orders/${encodeURIComponent(id)}`) : api<Order[]>("/orders"),
-    enabled: user.data?.role === "customer",
-    refetchInterval: live ? 30_000 : id ? 3000 : 10000,
+  const history = useOrderHistory(user.data, live ? 30_000 : 10_000);
+  if (user.error) return <Problem message={user.error.message} retry={() => user.refetch()} />;
+  if (!user.isPending && user.data?.role !== "customer") return <CustomerLogin destination="/orders" />;
+  const denied = history.error instanceof ApiError && [401, 403].includes(history.error.status);
+  return <>
+    <PageTitle title="Your orders" />
+    {denied || (history.error && !history.data) ? <Problem message={history.error!.message} retry={() => { void user.refetch(); void history.refetch(); }} />
+      : user.isPending || history.isPending ? <div className="stack order-history-loading" role="status" aria-label="Loading your orders">
+          {[0, 1, 2].map(index => <div key={index} className="surface order-card order-card-skeleton" aria-hidden="true"><span /><span /><span /></div>)}
+        </div>
+      : history.data?.length ? <div className="stack">{history.data.map(order => <OrderCard key={order.id} order={order} />)}</div>
+      : <Empty icon={<ReceiptText />} title="No orders yet" body="Orders placed from this account will appear here." href="/shops" action="Browse shops" />}
+  </>;
+}
+
+function OrderDetails({ id, paymentView }: { id: string; paymentView: boolean }) {
+  const cart = useCart();
+  const user = useUser();
+  const client = useQueryClient();
+  const live = useRealtimeConnected();
+  const history = useOrderHistory(user.data);
+  const historyDenied = history.error instanceof ApiError && [401, 403].includes(history.error.status);
+  const historyOrder = customerOrderScope(user.data) && !paymentView && !historyDenied
+    ? history.data?.find(order => order.id === id) : undefined;
+  const result = useQuery<Order>({
+    queryKey: orderDetailKey(user.data, id),
+    queryFn: async ({ signal }) => {
+      try {
+        return await api<Order>(`/orders/${encodeURIComponent(id)}`, "GET", undefined, signal);
+      } catch (error) {
+        if (error instanceof ApiError && [401, 403].includes(error.status)) {
+          void client.invalidateQueries({ queryKey: ["user"] });
+        }
+        throw error;
+      }
+    },
+    enabled: customerOrderScope(user.data) !== null,
+    // History already contains all tracking information. Placeholder data
+    // renders immediately while fetching the latest authorized detail, but
+    // never supplies a payment URI or bypasses a server authorization error.
+    placeholderData: paymentView ? undefined : historyOrder,
+    refetchOnMount: "always",
+    refetchInterval: live ? 30_000 : 3000,
   });
   if (user.error) return <Problem message={user.error.message} retry={() => user.refetch()} />;
   if (user.isPending) return <Pending />;
-  if (user.data?.role !== "customer") return <CustomerLogin destination={id ? `/orders/${encodeURIComponent(id)}` : "/orders"} />;
-  if (result.isPending) return <Pending label="Loading your orders…" />;
-  if (result.error) return <Problem message={result.error.message} retry={() => result.refetch()} />;
-  if (Array.isArray(result.data)) return <>
-    <PageTitle title="Your orders" />
-    {result.data.length ? <div className="stack">{result.data.map(order => <OrderCard key={order.id} order={order} />)}</div>
-      : <Empty icon={<ReceiptText />} title="No orders yet" body="Orders placed from this account will appear here." href="/shops" action="Browse shops" />}
-  </>;
-  const order = result.data;
-  const complete = order.shops.every(shop => shop.status === "completed");
+  if (user.data?.role !== "customer") return <CustomerLogin destination={`/orders/${encodeURIComponent(id)}`} />;
+  const denied = result.error instanceof ApiError && [401, 403, 404].includes(result.error.status);
+  if (denied || (result.error && (paymentView || (!result.data && !historyOrder)))) return <Problem message={result.error!.message} retry={() => result.refetch()} />;
+  if (result.isPending && !historyOrder) return <Pending label="Loading your order." />;
+  // A realtime history refresh can be newer than a previously visited detail.
+  const detail = result.data;
+  const historyIsNewer = historyOrder?.shops.some(shop =>
+    Date.parse(shop.updated_at) > Date.parse(detail?.shops.find(item => item.id === shop.id)?.updated_at ?? "")
+  );
+  const order = (historyIsNewer ? historyOrder : detail) ?? historyOrder;
+  if (!order) return <Pending label="Loading your order." />;
+  const allCollected = order.shops.every(shop => shop.status === "completed");
+  const allReady = order.shops.every(shop => shop.status === "ready" || shop.status === "completed");
   const awaitingUpi = order.shops.some(shop => shop.payment_status === "pending");
   const totalQty = order.shops.reduce((sum, shop) => sum + shop.items.reduce((s, line) => s + line.quantity, 0), 0);
   if (paymentView) return <>
@@ -473,18 +534,16 @@ export function Orders({ id, paymentView = false }: { id?: string; paymentView?:
     {!!cart.data?.count && <Link className="button button-outline wide" href="/cart">View other shop carts <ArrowRight size={18} /></Link>}
   </>;
   return <>
-    <PageTitle title={complete ? "Order collected" : "Track your order"} eyebrow={`ORDER #${order.id.slice(0, 6).toUpperCase()}`} back="/orders" />
+    <PageTitle title={allCollected ? "Order collected" : allReady ? "Order ready" : "Track your order"} eyebrow={`ORDER #${orderReference(order.order_number, order.id)}`} back="/orders" />
+    {result.error && <Problem message="Could not refresh your order. Showing the last known details." retry={() => result.refetch()} />}
     <div className="tracking-summary surface">
       <CheckCircle2 size={25} />
       <div>
-        <h2>{awaitingUpi ? "Awaiting UPI payment confirmation" : "Order confirmed"}</h2>
+        <h2>{awaitingUpi ? "Awaiting UPI payment confirmation" : allReady && !allCollected ? "Order ready for pickup" : "Order confirmed"}</h2>
         <p>{totalQty} {totalQty === 1 ? "item" : "items"} · Total bill {rupees(order.total)}</p>
       </div>
     </div>
-    {awaitingUpi && <Link className="button button-outline wide" href={`/checkout?pay=${order.id}`}>Open UPI payment</Link>}
-    {!complete && (!awaitingUpi || order.shops.some(shop => shop.status === "ready")) && <section className="pickup" aria-label="Collection code">
-      <span>Collection code</span><strong>{order.pickup_code}</strong><p>Show this 4-digit code to the kitchen when your food is ready.</p>
-    </section>}
+    {awaitingUpi && <Link className="button button-outline wide" href={`/checkout?pay=${order.id}`} prefetch={false} onNavigate={event => navigateStorefront(event, `/checkout?pay=${order.id}`)}>Open UPI payment</Link>}
     <div className="stack">
       {order.shops.map(shop => {
         const shopQty = shop.items.reduce((sum, line) => sum + line.quantity, 0);

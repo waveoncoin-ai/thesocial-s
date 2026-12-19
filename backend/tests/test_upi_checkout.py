@@ -1,3 +1,4 @@
+from base64 import b64decode
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
@@ -88,6 +89,11 @@ def test_upi_checkout_locks_each_shop_amount_and_requires_payment_confirmation(c
         qr = customer.get(upi["qr_url"])
         assert qr.status_code == 200 and qr.headers["content-type"] == "image/png"
         assert qr.content.startswith(b"\x89PNG\r\n\x1a\n")
+        inline = order["shops"][0]["upi_payment"]["qr_data_url"]
+        assert inline.startswith("data:image/png;base64,")
+        assert b64decode(inline.split(",", 1)[1], validate=True) == qr.content
+        assert upi["qr_data_url"] == inline
+        assert "upi_payment" not in customer.get(f"{P}/orders").json()[0]["shops"][0]
         assert other.get(upi["qr_url"]).status_code == 403
 
         order_path = f"{P}/admin/orders/{first['id']}"
@@ -102,6 +108,7 @@ def test_upi_checkout_locks_each_shop_amount_and_requires_payment_confirmation(c
         assert kitchen.post(confirm, json=receipt).status_code == 200
         assert kitchen.post(confirm, json={"bank_reference": "fixture999999"}).status_code == 409
         assert customer.get(upi["qr_url"]).status_code == 404
+        assert "upi_payment" not in customer.get(f"{P}/orders/{order['id']}").json()["shops"][0]
         assert kitchen.patch(order_path, json={"status": "accepted"}).status_code == 200
         assert customer.get(f"{P}/orders/{order['id']}").json()["paid_at"] is not None
         assert customer.get(f"{P}/orders/{second_order['id']}").json()["paid_at"] is None

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, formatIndianPhone } from "@/lib/api";
 import { usePwaInstall } from "@/lib/pwa";
-import { useUser } from "@/lib/queries";
+import { setSessionUser, useUser } from "@/lib/queries";
 import { roleHomePath } from "@/lib/staff-routes";
 import { PageTitle, Pending, Problem } from "./shared";
 import { Button } from "./ui/button";
@@ -25,15 +25,12 @@ export function AccountSettings() {
   const [fullName, setFullName] = useState("");
   const logout = useMutation({
     mutationFn: () => api("/auth/logout", "POST"),
-    onSuccess: () => {
+    onSuccess: async () => {
       try {
         localStorage.removeItem("tiffin-customer-name");
         localStorage.removeItem("tiffin-customer-phone");
       } catch { /* Ignore storage restrictions. */ }
-      for (const key of ["dashboard", "themes", "order", "orders"]) {
-        client.removeQueries({ queryKey: [key] });
-      }
-      client.setQueryData(["user"], null);
+      await setSessionUser(client, null);
     },
   });
 

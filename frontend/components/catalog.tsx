@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, Sandwich, ChevronRight, CookingPot, CupSoda, Ice
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, rupees, type Craving, type Line, type Menu, type Offer, type Product, type Search, type Shop, type Storefront } from "@/lib/api";
+import { api, rupees, type Line, type Menu, type Offer, type Product, type Search, type Shop, type Storefront } from "@/lib/api";
 import { useAddItem, useCart, useDirectory, useShopMenu, useUpdateCartQuantity } from "@/lib/queries";
 import { navigateStorefront } from "@/lib/storefront-navigation";
 import { GlassSearch, type GlassSearchLayer } from "./liquid-glass/glass-search";
@@ -31,16 +31,6 @@ function SectionHeading({ title, href, action }: { title: string; href?: string;
   return <div className="section-heading"><h2>{title}</h2>
     {href && action && <Link href={href}>{action}<ChevronRight size={17} /></Link>}
   </div>;
-}
-
-function ShopCard({ shop }: { shop: Shop }) {
-  return <Link href={`/shops/${shop.id}`} className="shop-card">
-    <div className="shop-image"><ShopPhoto shop={shop} /><span className="stall">STAND {shop.stall}</span></div>
-    <div className="shop-copy">
-      <div><h3>{shop.name}</h3><p>{shop.cuisine}</p></div>
-      {!shop.accepting && <span className="shop-availability">Closed</span>}
-    </div>
-  </Link>;
 }
 
 function OfferCard({ offer, shop }: { offer: Offer; shop?: Shop }) {
@@ -183,62 +173,6 @@ export function CravingCardView({
   );
 }
 
-function MindStrip({ cravings, current = "All" }: { cravings: Craving[]; current?: string }) {
-  return (
-    <section className="mind-section" aria-labelledby="mind-heading">
-      <h2 id="mind-heading" className="mind-heading">What&apos;s on your mind?</h2>
-      <div className="mind-rail" role="list">
-        <Link href="/shops" role="listitem" className="mind-link" aria-current={current === "All" ? "true" : undefined}>
-          <CravingCardView name="All" photo="chaat" selected={current === "All"} />
-        </Link>
-        {cravings.map(item => (
-          <Link
-            key={item.id}
-            href={searchUrl(item.name, "All")}
-            role="listitem"
-            className="mind-link"
-            aria-current={current === item.name ? "true" : undefined}
-          >
-            <CravingCardView
-              name={item.name}
-              photoUrl={item.photo_url}
-              photo={item.photo}
-              minPrice={item.min_price}
-              selected={current === item.name}
-            />
-          </Link>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-const defaultCravings: Craving[] = [
-  { id: "craving-pizzas", name: "Pizzas", min_price: 23900, sort_order: 1, photo: "pizza", photo_url: null, active: true },
-  { id: "craving-burgers", name: "Burgers", min_price: 14900, sort_order: 2, photo: "burger", photo_url: null, active: true },
-  { id: "craving-chaat", name: "Chaat", min_price: 7900, sort_order: 3, photo: "chaat", photo_url: null, active: true },
-  { id: "craving-indian", name: "Thali", min_price: 16900, sort_order: 4, photo: "curry", photo_url: null, active: true },
-  { id: "craving-noodles", name: "Noodles", min_price: 15900, sort_order: 5, photo: "noodles", photo_url: null, active: true },
-  { id: "craving-desserts", name: "Desserts", min_price: 8900, sort_order: 6, photo: "dessert", photo_url: null, active: true },
-];
-
-export function Home({ data }: { data: Storefront }) {
-  return <div className="store-home">
-    <StorefrontSearch data={data} />
-    <Hero data={data} />
-    <MindStrip cravings={data.cravings ?? defaultCravings} />
-    {data.offers.length > 0 && <section className="store-section">
-      <SectionHeading title="Deals worth a bite" href="/offers" action="All offers" />
-      <div className="offer-rail">{data.offers.map(offer => <OfferCard key={offer.id} offer={offer} shop={data.shops.find(s => s.id === offer.shop_id)} />)}</div>
-    </section>}
-    <section className="store-section">
-      <SectionHeading title="Meet the kitchens" href="/shops" action="All shops" />
-      {data.shops.length ? <div className="shop-grid">{data.shops.map(s => <ShopCard key={s.id} shop={s} />)}</div>
-        : <Empty title="Menus are on the way" body="Check back when the food court opens." icon={<Utensils />} />}
-    </section>
-  </div>;
-}
-
 function DishQuantity({ product, shop, lines, className, add, adjust }: {
   product: Product; shop: Shop; lines: Line[]; className: string;
   add: () => void; adjust: (shop: Shop, line: Line, delta: 1 | -1) => void;
@@ -339,7 +273,12 @@ export function ShopDirectory({ data }: { data: Storefront }) {
               <article className="kitchen-card" key={shop.id}>
                 <div className="kitchen-head">
                   <div className="kitchen-head-copy">
-                    <h2><Link href={`/shops/${shop.id}`}>{shop.name}</Link></h2>
+                    <h2>
+                      <Link href={`/shops/${shop.id}`} className="kitchen-title-link">
+                        <ShopPhoto shop={shop} className="kitchen-logo" />
+                        <span>{shop.name}</span>
+                      </Link>
+                    </h2>
                     <p className="kitchen-meta">
                       <span className="kitchen-star" aria-hidden="true"><Star size={11} fill="currentColor" /></span>
                       <span>Stand {shop.stall} · {shop.cuisine}{!shop.accepting && " · Closed"}</span>

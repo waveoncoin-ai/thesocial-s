@@ -25,15 +25,15 @@ type ShopCartSummary = Pick<CartGroup, "count" | "total" | "ready">;
 type CartResponse = Omit<Cart, "groups"> & {
   groups: (Omit<CartGroup, keyof ShopCartSummary> & Partial<ShopCartSummary>)[];
 };
-export type User = { role: "customer" | "shop_admin" | "super_admin"; name?: string | null; email: string | null; phone: string | null; shop_id: string | null; password_change_required?: boolean };
+export type User = { id?: string; role: "customer" | "shop_admin" | "super_admin"; name?: string | null; email: string | null; phone: string | null; shop_id: string | null; password_change_required?: boolean };
 export type Status = "received" | "accepted" | "ready" | "completed";
-export type ShopOrder = { id: string; order_id: string; shop_id: string; shop_name: string; stall: string; status: Status; items: Line[]; subtotal: number; discount: number; updated_at: string;
+export type ShopOrder = { id: string; order_id: string; order_number?: number | null; business_date?: string | null; shop_id: string; shop_name: string; stall: string; status: Status; items: Line[]; subtotal: number; discount: number; updated_at: string;
   payment_status: "pending" | "confirmed" | "not_required";
-  upi_payment?: { payee: string; uri: string; qr_url: string };
+  upi_payment?: { payee: string; uri: string; qr_url: string; qr_data_url?: string };
   upi_payee?: string; upi_bank_reference?: string | null;
   customer_name?: string | null; customer_phone?: string | null;
 };
-export type Order = { id: string; subtotal: number; discount: number; total: number; created_at: string; paid_at: string | null; pickup_code: string; shops: ShopOrder[] };
+export type Order = { id: string; order_number?: number | null; business_date?: string | null; subtotal: number; discount: number; total: number; created_at: string; paid_at: string | null; shops: ShopOrder[] };
 export type AdminShop = Shop & { prep_minutes?: number };
 export type Dashboard = {
   shops: AdminShop[]; products: Product[]; orders: ShopOrder[]; offers?: ShopOffer[];
@@ -81,7 +81,7 @@ export type AnalyticsReport = {
   trend: { label: string; orders: number; sales: number }[];
   products: AnalyticsProduct[];
   ordered_products?: AnalyticsProduct[];
-  recent: { id: string; order_id: string; shop_name: string; status: Status; payment: "confirmed" | "pending" | "unrecorded" | "no_charge"; total: number; placed_at: string }[];
+  recent: { id: string; order_id: string; order_number?: number | null; business_date?: string | null; shop_name: string; status: Status; payment: "confirmed" | "pending" | "unrecorded" | "no_charge"; total: number; placed_at: string }[];
 };
 export type Schedule = { id: string; theme_id: string; starts_at: string; ends_at: string };
 export type ThemeAdmin = {
@@ -97,6 +97,16 @@ export type SuperSecurityStatus = {
   last_password_change_at: string | null;
   recent_events: SuperSecurityEvent[];
 };
+
+// Human-facing references repeat every business day. Never use them as API IDs.
+export function orderReference(number: number | null | undefined, id: string) {
+  return Number.isSafeInteger(number) && number! > 0 ? String(number).padStart(3, "0") : id.slice(0, 6).toUpperCase();
+}
+
+const orderDateFormatter = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
+const businessDateFormatter = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "UTC" });
+export const orderPlacedAt = (createdAt: string) => orderDateFormatter.format(new Date(createdAt));
+export const orderBusinessDay = (day: string) => businessDateFormatter.format(new Date(day + "T00:00:00Z"));
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {

@@ -10,5 +10,5 @@ export function isStaffRole(role?: string | null): role is StaffRole {
 }
 
 export function roleHomePath(role?: string | null): string {
-  return isStaffRole(role) ? staffRoutes[role] : "/";
+  return isStaffRole(role) ? staffRoutes[role] : "/shops";
 }

@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ApiError, api, legacyPrepFields, rupees, type Branding, type Craving, type Dashboard, type Shop, type Storefront, type User } from "@/lib/api";
 import { photoFormats, usePhotoDraft } from "@/lib/photo-draft";
-import { useUser } from "@/lib/queries";
+import { setSessionUser, useUser } from "@/lib/queries";
 import type { StaffRole } from "@/lib/staff-routes";
 import { AdminAnalytics } from "./admin-analytics";
 import { Appearance } from "./appearance";
@@ -45,8 +45,8 @@ function AdminLogin({ role }: { role: StaffRole }) {
   const [password, setPassword] = useState("");
   const signIn = useMutation({
     mutationFn: () => api<User>("/auth/admin", "POST", { email, password, expected_role: role }),
-    onSuccess: user => {
-      client.setQueryData(["user"], user);
+    onSuccess: async user => {
+      await setSessionUser(client, user);
       void client.invalidateQueries({ queryKey: ["dashboard"] });
     },
   });
@@ -78,9 +78,8 @@ export function Admin({ role, storefront }: { role: StaffRole; storefront?: Stor
   });
   const logout = useMutation({
     mutationFn: () => api("/auth/logout", "POST"),
-    onSuccess: () => {
-      for (const query of ["dashboard", "themes", "analytics"]) client.removeQueries({ queryKey: [query] });
-      client.setQueryData(["user"], null);
+    onSuccess: async () => {
+      await setSessionUser(client, null);
       router.replace("/");
     },
   });
@@ -427,7 +426,7 @@ function BrandEditor({ branding }: { branding: Branding }) {
     <h2><Utensils size={17} /> Storefront branding</h2>
     {(Object.keys(labels) as (keyof Branding)[]).map(key => <label className="form-field" key={key}>{labels[key]}<input name={key} defaultValue={branding[key]} required /></label>)}
     {save.error && <Problem message={save.error.message} />}
-    {save.isSuccess && <p role="status">Branding saved. <Link href="/">View storefront</Link></p>}
+    {save.isSuccess && <p role="status">Branding saved. <Link href="/shops">View storefront</Link></p>}
     <Button type="submit" disabled={save.isPending}>Save branding</Button>
   </form>;
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { navigateStorefront } from "@/lib/storefront-navigation";
 import { ArrowLeft, RefreshCw, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button } from "./ui/button";
@@ -27,8 +28,8 @@ export function DishPhoto({ src, alt = "", onError }: { src: string; alt?: strin
   return <img className="dish-photo" src={src} alt={alt} width={80} height={80} loading="lazy" decoding="async" onError={onError} />;
 }
 
-export function Brand({ name = defaultBrandName, href = "/" }: { name?: string; href?: string }) {
-  return <Link href={href} className="brand" aria-label={`${name} home`}>
+export function Brand({ name = defaultBrandName, href = "/shops" }: { name?: string; href?: string }) {
+  return <Link href={href} className="brand" aria-label={`${name} shops`}>
     <img className="brand-logo" src={brandLogo} width={56} height={56} alt="" />
     <strong>{name}</strong>
   </Link>;
@@ -58,7 +59,7 @@ export function screenTheme(theme: Theme): CSSProperties {
 
 export function PageTitle({ title, eyebrow, back, children }: { title: string; eyebrow?: string; back?: string; children?: ReactNode }) {
   return <div className="page-title">
-    {back && <Link href={back} className="icon-link back-link" aria-label="Go back"><ArrowLeft size={20} /></Link>}
+    {back && <Link href={back} prefetch={back === "/orders" ? false : undefined} onNavigate={back === "/orders" ? event => navigateStorefront(event, back) : undefined} className="icon-link back-link" aria-label="Go back"><ArrowLeft size={20} /></Link>}
     <div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1></div>{children}
   </div>;
 }

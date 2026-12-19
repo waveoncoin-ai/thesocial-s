@@ -1,20 +1,19 @@
 "use client";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { Store } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Suspense, useEffect, useRef, type CSSProperties } from "react";
 import { usePwaInstall } from "@/lib/pwa";
 import { themeWallpaper } from "@/lib/festival-wallpapers";
 import { isStaffRole, roleHomePath, type StaffRole } from "@/lib/staff-routes";
 import { navigateStorefront, storefrontNavigation } from "@/lib/storefront-navigation";
-import { useCart, useStorefront, useUser } from "@/lib/queries";
+import { useCart, useOrderHistory, useStorefront, useUser } from "@/lib/queries";
 import { AccountMenu } from "./account-menu";
 import { AccountSettings } from "./account";
 import { Admin } from "./admin";
-import { Home, Offers, ShopDirectory, ShopMenu } from "./catalog";
+import { Offers, ShopDirectory, ShopMenu } from "./catalog";
 import { GlassToaster } from "./liquid-glass/glass-toast";
 import { useLiquidRefraction } from "./liquid-glass/refraction-glass";
 import { CartScreen, Checkout, CustomerLogin, Orders } from "./ordering";
@@ -23,20 +22,7 @@ import { RealtimeProvider } from "./realtime-provider";
 import { Brand, Empty, FoodCourtLoading, Problem, screenTheme } from "./shared";
 
 export function Platform({ staffRole }: { staffRole?: StaffRole }) {
-  const [client] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            staleTime: 30_000,
-            gcTime: 15 * 60_000,
-            retry: false,
-            refetchOnWindowFocus: false,
-          },
-        },
-      }),
-  );
-  return <QueryClientProvider client={client}><RealtimeProvider><Workspace staffRole={staffRole} /></RealtimeProvider></QueryClientProvider>;
+  return <RealtimeProvider><Workspace staffRole={staffRole} /></RealtimeProvider>;
 }
 
 function SearchParamsRoute({
@@ -76,6 +62,8 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
   const store = useStorefront();
   const cart = useCart();
   const user = useUser();
+  // Warm only authenticated customers; active history is refreshed by realtime.
+  useOrderHistory(user.data, false, true);
   const activeStaffRole = staffRole ?? (isStaffRole(user.data?.role) ? user.data.role : undefined);
   const isAdmin = !!staffRole;
   const hideCustomerNav = isAdmin || !!activeStaffRole;
@@ -103,10 +91,9 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
   else if (store.error) screen = <Problem message={store.error.message} retry={() => store.refetch()} />;
   else {
     const data = store.data;
-    if (!parts.length) screen = <Home data={data} />;
-    else if (path === "/shops") screen = <Suspense fallback={null}><SearchParamsRoute kind="shops" storeData={data} /></Suspense>;
+    if (!parts.length || path === "/shops") screen = <Suspense fallback={null}><SearchParamsRoute kind="shops" storeData={data} /></Suspense>;
     else if (path === "/offers") screen = <Offers data={data} />;
-    else screen = <Empty title="That page isn't here" body="Return to the food court to keep browsing." icon={<Store />} href="/" action="Back to home" />;
+    else screen = <Empty title="That page isn't here" body="Return to the kitchens to keep browsing." icon={<Store />} href="/shops" action="Browse shops" />;
   }
   const palette = store.data?.theme;
   const appearance = palette ? {
@@ -176,7 +163,7 @@ function BottomGlassNav({
         onPointerDown={e => trackGlare(e.clientX, e.clientY)}
       >
         {storefrontNavigation.map(({ title, href, icon: Icon }) => {
-          const active = path === href || (href !== "/" && path.startsWith(href + "/"));
+          const active = path === href || path.startsWith(href + "/");
           const count = href === "/cart" ? cartCount : 0;
           return (
             <ToolbarButton

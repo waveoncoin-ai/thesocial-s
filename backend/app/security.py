@@ -100,16 +100,16 @@ def actor(
     db: Session, request: Request, roles: set[str] | None = None, *, allow_password_change: bool = False
 ) -> User:
     token = request.cookies.get(SESSION, "")
-    user_id = (
+    # Resolve the session and its user in one database round trip.
+    user = (
         db.scalar(
-            select(UserSession.user_id).where(
+            select(User).join(UserSession, UserSession.user_id == User.id).where(
                 UserSession.token == session_digest(token), UserSession.expires > utcnow()
             )
         )
         if token
         else None
     )
-    user = db.get(User, user_id) if user_id else None
     if not user or not user.active:
         raise HTTPException(401, "Sign in to continue.")
     if roles is not None and user.role not in roles:

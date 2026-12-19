@@ -12,11 +12,11 @@ export async function GET() {
   const background = storefront?.theme.tokens.background ?? "#FFF7ED";
   return Response.json(
     {
-      id: "/",
+      id: "/shops",
       name,
       short_name: name.slice(0, 20),
       description: "Browse the food court and order from multiple kitchens.",
-      start_url: "/",
+      start_url: "/shops",
       scope: "/",
       display: "standalone",
       orientation: "portrait",

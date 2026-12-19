@@ -30,7 +30,7 @@ class Totals:
 
     def add(self, *, status: str, payment: str, total: int, discount: int, units: int) -> None:
         self.orders += 1
-        self.completed += status == "completed"
+        self.completed += status in {"ready", "completed"}
         self.order_value += total
         if payment == "confirmed":
             self.paid_orders += 1
@@ -82,7 +82,7 @@ def build_report(db: Session, shops: Sequence[Shop], period: Period, now: dateti
         select(
             ShopOrder.id, ShopOrder.order_id, ShopOrder.shop_id, ShopOrder.status, ShopOrder.items,
             ShopOrder.subtotal, ShopOrder.discount, ShopOrder.upi_id.is_not(None).label("has_upi"),
-            ShopOrder.upi_confirmed_at, Order.created_at,
+            ShopOrder.upi_confirmed_at, Order.created_at, Order.order_number, Order.business_date,
         )
         .join(Order, ShopOrder.order_id == Order.id)
         .where(ShopOrder.shop_id.in_(shop_totals), Order.created_at <= now.astimezone(UTC).replace(tzinfo=None))
@@ -110,7 +110,8 @@ def build_report(db: Session, shops: Sequence[Shop], period: Period, now: dateti
                 trend[index]["sales"] += total
         if len(recent) < 10:
             recent.append({
-                "id": row.id, "order_id": row.order_id, "shop_name": shop_names[row.shop_id],
+                "id": row.id, "order_id": row.order_id, "order_number": row.order_number,
+                "business_date": row.business_date.isoformat(), "shop_name": shop_names[row.shop_id],
                 "status": order_status(row.status), "payment": payment, "total": total,
                 "placed_at": row.created_at.isoformat() + "Z",
             })

@@ -87,7 +87,7 @@ export function UpiPayment({ shop }: { shop: ShopOrder }) {
     <p>Payment note <strong>{shop.id.slice(0, 8).toUpperCase()}</strong></p>
     <details className="upi-qr" open>
       <summary><QrCode size={18} /> Scan with any UPI app</summary>
-      <img src={payment.qr_url} width={240} height={240} alt={`UPI QR code to pay ${amount} to ${shop.shop_name}`} />
+      <img src={payment.qr_data_url?.startsWith("data:image/png;base64,") ? payment.qr_data_url : payment.qr_url} width={240} height={240} alt={`UPI QR code to pay ${amount} to ${shop.shop_name}`} />
     </details>
   </div>;
 }

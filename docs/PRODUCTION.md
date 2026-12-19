@@ -43,3 +43,18 @@ Deploy the backend and frontend together. In browser DevTools → Network → WS
 ## Verify before accepting live orders
 
 Open `/api/v1/health` through the storefront and check for `{"status":"ok"}`. Sign in with a real email and confirm the code arrives. Test staff login, the shop's UPI QR and payment confirmation flow, the order lifecycle and browser notifications. Each shop needs its own UPI ID to accept paid online orders. Sessions created with the previous sign-in configuration require a new sign-in.
+
+## Daily order references
+
+The visible order reference is a food-court-wide number (001, 002, 003, ...)
+for each business day, from 03:00 IST (Asia/Kolkata, UTC+05:30) until
+02:59:59 the following calendar day. PostgreSQL assigns it atomically when an
+order is created; no scheduled reset job is needed. Internal order IDs and
+UPI transaction references are unchanged. Migration e9f1a2b3c4d5 backfills
+existing orders chronologically and continues after the highest number for the
+current business day.
+
+Back up the configured database before applying pending migrations. Deploy the
+backend first (Render's startup already runs alembic upgrade head), then the
+frontend. For local development, run the same migration against the intended
+configured database before restarting the API.

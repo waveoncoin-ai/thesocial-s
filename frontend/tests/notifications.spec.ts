@@ -213,7 +213,7 @@ test("vendor and customer receive live alerts with the Social sound", async ({ p
     const inbox = vendor.getByRole("dialog", { name: "Notifications" });
     await inbox.getByRole("button", { name: "Play test sound" }).click();
     await expect.poll(() => soundCount(vendor)).toBe(3);
-    await expect(inbox.getByRole("link", { name: /New order received/ }).first()).toContainText(order.id.slice(0, 6).toUpperCase());
+    await expect(inbox.getByRole("link", { name: /New order received/ }).first()).toContainText(String(order.order_number).padStart(3, "0"));
     expect(await inbox.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
     await inbox.getByRole("button", { name: "Mark all as read" }).click();
     await expect(inbox.getByRole("button", { name: "Mark all as read" })).toHaveCount(0);

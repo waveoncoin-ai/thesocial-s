@@ -1,7 +1,6 @@
-import hmac
 import re
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
@@ -60,8 +59,7 @@ INDIA = ZoneInfo("Asia/Kolkata")
 
 
 class OrderStatus(BaseModel):
-    status: Literal["accepted", "ready", "completed"]
-    pickup_code: str = Field(default="", pattern=r"^(?:[0-9]{4})?$")
+    status: Literal["accepted", "ready"]
 
 
 class UpiConfirmation(BaseModel):
@@ -206,23 +204,25 @@ def visible(user, shop_id: str) -> bool:
     return user.role == "super_admin" or shop_id == user.shop_id
 
 
-def order_customer_map(db: DB, order_ids: Sequence[str]) -> dict[str, tuple[str | None, str | None]]:
+def order_customer_map(db: DB, order_ids: Sequence[str]) -> dict[str, tuple[str | None, str | None, int | None, date | None]]:
     if not order_ids:
         return {}
     rows = db.execute(
-        select(Order.id, Order.customer_name, Order.customer_phone, User.name, User.phone)
+        select(Order.id, Order.customer_name, Order.customer_phone, User.name, User.phone,
+               Order.order_number, Order.business_date)
         .join(User, Order.user_id == User.id)
         .where(Order.id.in_(order_ids))
     ).all()
     return {
-        order_id: (order_name or user_name, order_phone or user_phone)
-        for order_id, order_name, order_phone, user_name, user_phone in rows
+        order_id: (order_name or user_name, order_phone or user_phone, number, business_date)
+        for order_id, order_name, order_phone, user_name, user_phone, number, business_date in rows
     }
 
 
 def audited_ticket_json(db: DB, ticket: ShopOrder) -> dict:
-    name, phone = order_customer_map(db, [ticket.order_id]).get(ticket.order_id, (None, None))
-    return shop_order_json(ticket, audit=True, customer_name=name, customer_phone=phone)
+    name, phone, number, business_date = order_customer_map(db, [ticket.order_id]).get(ticket.order_id, (None, None, None, None))
+    return shop_order_json(ticket, audit=True, customer_name=name, customer_phone=phone,
+                           order_number=number, business_date=business_date)
 
 
 def owned_shop(request: Request, db: DB, shop_id: str, *, lock: bool = False) -> Shop:
@@ -276,8 +276,10 @@ def dashboard(request: Request, db: DB, expected_role: StaffRole | None = None):
             shop_order_json(
                 row,
                 audit=True,
-                customer_name=customers.get(row.order_id, (None, None))[0],
-                customer_phone=customers.get(row.order_id, (None, None))[1],
+                customer_name=customers.get(row.order_id, (None, None, None, None))[0],
+                customer_phone=customers.get(row.order_id, (None, None, None, None))[1],
+                order_number=customers.get(row.order_id, (None, None, None, None))[2],
+                business_date=customers.get(row.order_id, (None, None, None, None))[3],
             )
             for row in result_orders
         ],
@@ -317,14 +319,6 @@ def update_order(body: OrderStatus, shop_order_id: str, request: Request, db: DB
         return audited_ticket_json(db, child)
     if NEXT_STATUS.get(status) != body.status:
         raise HTTPException(409, "That order update is out of sequence.")
-    if body.status == "completed":
-        master = db.get(Order, child.order_id)
-        # Four-digit codes have a smaller search space. Share the attempt limit
-        # across all staff for this ticket and keep the row locked until commit.
-        limit(db, f"collection:{child.id}", attempts=5, minutes=5, commit=False)
-        if not hmac.compare_digest(master.collection_code, body.pickup_code):
-            db.commit()  # Persist failed attempts rather than rolling them back.
-            raise HTTPException(422, "The pickup code is incorrect.")
     changed = db.execute(update(ShopOrder).where(ShopOrder.id == child.id, ShopOrder.status == previous)
                          .values(status=body.status, updated_at=utcnow()))
     if not changed.rowcount:

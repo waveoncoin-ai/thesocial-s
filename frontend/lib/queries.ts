@@ -4,7 +4,7 @@ import { notifyManager, useQuery, useQueryClient, type QueryClient } from "@tans
 import { useCallback, useMemo } from "react";
 import { broadcastCartChange, useCartClient } from "@/components/cart-provider";
 import { toast } from "@/components/liquid-glass/glass-toast";
-import { api, ApiError, cartRequest, type Cart, type CartGroup, type Directory, type Line, type Menu, type Product, type Shop, type Storefront, type User } from "./api";
+import { api, ApiError, cartRequest, type Cart, type CartGroup, type Directory, type Line, type Menu, type Order, type Product, type Shop, type Storefront, type User } from "./api";
 
 const cartKey = ["cart"] as const;
 const pendingAddsKey = ["cart-pending-adds"] as const;
@@ -218,14 +218,83 @@ export function useCart() {
   return { ...cart, preview, isAdding, isSyncing };
 }
 
+const privateQueryKeys = new Set(["orders", "order", "dashboard", "themes", "analytics", "admin-cravings", "order-notifications", "super-security"]);
+
+export function customerOrderScope(user?: User | null) {
+  return user?.role === "customer" && !user.password_change_required ? user.id ?? user.email ?? null : null;
+}
+
+export const orderHistoryKey = (user?: User | null) => ["orders", customerOrderScope(user)] as const;
+export const orderDetailKey = (user: User | null | undefined, id: string) => ["order", customerOrderScope(user), id] as const;
+
+function sessionScope(user?: User | null) {
+  return user ? JSON.stringify([user.role, user.id ?? user.email, user.shop_id]) : null;
+}
+
+export const sessionChannelName = "socials-session-changed";
+export const sessionTabToken = Math.random().toString(36).slice(2);
+
+export function clearPrivateQueries(client: QueryClient) {
+  client.removeQueries({ predicate: query => privateQueryKeys.has(String(query.queryKey[0])) });
+}
+
+// Authentication changes must never carry another account's private cache forward.
+export async function setSessionUser(client: QueryClient, user: User | null) {
+  await client.cancelQueries({ queryKey: ["user"] });
+  clearPrivateQueries(client);
+  client.setQueryData(["user"], user);
+  // The cookie is shared by tabs, so other tabs must also forget old private data.
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      const channel = new BroadcastChannel(sessionChannelName);
+      channel.postMessage(sessionTabToken);
+      channel.close();
+    } catch { /* The server still authorizes every individual request. */ }
+  }
+}
+
+export function useOrderHistory(user: User | null | undefined, interval: number | false = false, warmOnly = false) {
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: orderHistoryKey(user),
+    queryFn: async ({ signal }) => {
+      try {
+        return await api<Order[]>("/orders", "GET", undefined, signal);
+      } catch (error) {
+        if (error instanceof ApiError && [401, 403].includes(error.status)) {
+          void client.invalidateQueries({ queryKey: ["user"] });
+        }
+        throw error;
+      }
+    },
+    enabled: customerOrderScope(user) !== null,
+    staleTime: 30_000,
+    gcTime: 5 * 60_000,
+    refetchInterval: interval,
+    notifyOnChangeProps: warmOnly ? [] : undefined,
+  });
+}
+
 export function useUser() {
+  const client = useQueryClient();
   return useQuery({
     queryKey: ["user"],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      const bootstrapOrders = typeof window !== "undefined" && window.location.pathname === "/orders";
       try {
-        return await api<User>("/auth/me");
+        const { orders, ...profile } = await api<User & { orders?: Order[] }>(
+          bootstrapOrders ? "/auth/me?include_orders=true" : "/auth/me", "GET", undefined, signal,
+        );
+        signal.throwIfAborted();
+        const previous = client.getQueryData<User | null>(["user"]);
+        if (previous !== undefined && sessionScope(previous) !== sessionScope(profile)) clearPrivateQueries(client);
+        if (orders && customerOrderScope(profile)) client.setQueryData(orderHistoryKey(profile), orders);
+        return profile;
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401) return null;
+        if (error instanceof ApiError && error.status === 401) {
+          clearPrivateQueries(client);
+          return null;
+        }
         throw error;
       }
     },

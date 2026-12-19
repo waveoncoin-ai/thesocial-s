@@ -1,21 +1,21 @@
 import re
 import secrets
 from collections import defaultdict
+from datetime import date
 
 from fastapi import HTTPException, Request, Response
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .models import Cart, Craving, Offer, Order, Product, Shop, ShopOrder, identifier
 from .security import CART, cookie, digest
-from .upi import payment_pending, payment_uri
+from .upi import payment_pending, payment_qr_data_url, payment_uri
 
 MAX_QUANTITY = 20
 MAX_LINES = 40
 NEXT_STATUS = {
     "received": "accepted",
     "accepted": "ready",
-    "ready": "completed",
 }
 
 
@@ -246,6 +246,8 @@ def shop_order_json(
     order: ShopOrder,
     *,
     payment_links: bool = False,
+    order_number: int | None = None,
+    business_date: date | None = None,
     audit: bool = False,
     customer_name: str | None = None,
     customer_phone: str | None = None,
@@ -253,6 +255,8 @@ def shop_order_json(
     data = {
         "id": order.id,
         "order_id": order.order_id,
+        "order_number": order_number,
+        "business_date": business_date.isoformat() if business_date else None,
         "shop_id": order.shop_id,
         "shop_name": order.shop_name,
         "stall": order.stall,
@@ -266,10 +270,12 @@ def shop_order_json(
         ),
     }
     if payment_links and payment_pending(order):
+        uri = payment_uri(order)
         data["upi_payment"] = {
             "payee": order.upi_id,
-            "uri": payment_uri(order),
+            "uri": uri,
             "qr_url": f"/api/v1/orders/{order.order_id}/shops/{order.id}/upi-qr.png",
+            "qr_data_url": payment_qr_data_url(uri),
         }
     if audit:
         data["customer_name"] = customer_name
@@ -298,27 +304,31 @@ def order_json(
     )
     return {
         "id": order.id,
+        "order_number": order.order_number,
+        "business_date": order.business_date.isoformat(),
         "subtotal": order.subtotal,
         "discount": order.discount,
         "total": order.total,
-        "pickup_code": order.collection_code,
         "created_at": order.created_at.isoformat() + "Z",
         "paid_at": paid_at.isoformat() + "Z" if paid_at else None,
-        "shops": [shop_order_json(child, payment_links=payment_links) for child in children],
+        "shops": [shop_order_json(child, payment_links=payment_links, order_number=order.order_number,
+                                  business_date=order.business_date) for child in children],
     }
 
 
-def orders_json(db: Session, orders: list[Order], *, payment_links: bool = False) -> list[dict]:
-    if not orders:
-        return []
-    grouped: dict[str, list[ShopOrder]] = defaultdict(list)
-    for child in db.scalars(
-        select(ShopOrder)
-        .where(ShopOrder.order_id.in_([order.id for order in orders]))
-        .order_by(ShopOrder.stall)
-    ):
-        grouped[child.order_id].append(child)
-    return [
-        order_json(db, order, payment_links=payment_links, children=grouped.get(order.id, []))
-        for order in orders
-    ]
+def customer_orders_json(db: Session, user_id: str) -> list[dict]:
+    # Limit the user's own parent orders before joining tickets. This keeps the
+    # same 50-order history and avoids a second network round trip.
+    recent = aliased(Order, select(Order).where(Order.user_id == user_id)
+                     .order_by(Order.created_at.desc(), Order.id.desc()).limit(50).subquery())
+    rows = db.execute(
+        select(recent, ShopOrder)
+        .outerjoin(ShopOrder, ShopOrder.order_id == recent.id)
+        .order_by(recent.created_at.desc(), recent.id.desc(), ShopOrder.stall, ShopOrder.id)
+    )
+    grouped: dict[str, tuple[Order, list[ShopOrder]]] = {}
+    for order, child in rows:
+        _, children = grouped.setdefault(order.id, (order, []))
+        if child is not None:
+            children.append(child)
+    return [order_json(db, order, children=children) for order, children in grouped.values()]

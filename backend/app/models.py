@@ -1,11 +1,13 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
+    FetchedValue,
     ForeignKey,
     Index,
     Integer,
@@ -14,9 +16,12 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    event,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .order_numbers import install_numbering
 
 
 def utcnow() -> datetime:
@@ -155,9 +160,22 @@ class Cart(Base):
     items: Mapped[list] = mapped_column(JSON, default=list)
 
 
+class OrderDailyCounter(Base):
+    __tablename__ = "order_daily_counters"
+    __table_args__ = (CheckConstraint("last_number > 0", name="ck_order_daily_counter_positive"),)
+
+    business_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    last_number: Mapped[int] = mapped_column(Integer)
+
+
 class Order(Base):
     __tablename__ = "orders"
-    __table_args__ = (UniqueConstraint("user_id", "checkout_key"), Index("ix_orders_user_recent", "user_id", "paid_at"))
+    __table_args__ = (
+        UniqueConstraint("user_id", "checkout_key"),
+        Index("ix_orders_user_recent", "user_id", "paid_at"),
+        UniqueConstraint("business_date", "order_number", name="uq_orders_business_day_number"),
+        CheckConstraint("order_number > 0", name="ck_orders_positive_number"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=identifier)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
@@ -167,13 +185,9 @@ class Order(Base):
     subtotal: Mapped[int] = mapped_column(Integer)
     discount: Mapped[int] = mapped_column(Integer)
     total: Mapped[int] = mapped_column(Integer)
-    pickup_code: Mapped[str] = mapped_column(String(6))
     created_at: Mapped[datetime] = mapped_column("paid_at", DateTime, default=utcnow)
-
-    @property
-    def collection_code(self) -> str:
-        # Keep older six-digit codes in storage; their last four digits remain usable.
-        return self.pickup_code[-4:]
+    business_date: Mapped[date] = mapped_column(Date, server_default=FetchedValue())
+    order_number: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
 
 
 class ShopOrder(Base):
@@ -319,3 +333,7 @@ class Craving(Base):
     photo_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# Production uses Alembic; metadata-created disposable databases need the same trigger.
+event.listen(Base.metadata, "after_create", install_numbering)
