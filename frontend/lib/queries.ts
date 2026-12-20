@@ -11,7 +11,7 @@ const pendingAddsKey = ["cart-pending-adds"] as const;
 const syncingLinesKey = ["cart-syncing-lines"] as const;
 
 type AddItem = { shop: Shop; product: Product; options: string[]; note: string };
-type PendingChange = { shop: Shop; line: Line; delta: number; key: string };
+type PendingChange = { shop: Shop; line: Line; delta: number; key: string; moveToTop?: boolean };
 type PreviewGroup = CartGroup & { saving?: boolean };
 const activeQueues = new WeakSet<QueryClient>();
 const noPendingAdds: PendingChange[] = [];
@@ -68,22 +68,40 @@ function recomputeCart(groups: PreviewGroup[]): Cart & { groups: PreviewGroup[] 
 function cartPreview(cart: Cart | undefined, pending: PendingChange[]): Cart | undefined {
   if (!pending.length) return cart;
   const groups = new Map<string, PreviewGroup>(cart?.groups.map(group => [group.shop.id, group]));
-  for (const { shop, line, delta, key } of pending) {
+  let order = cart?.groups.map(group => group.shop.id) ?? [];
+  for (const { shop, line, delta, key, moveToTop } of pending) {
     if (!delta) continue;
     const group = groups.get(shop.id) ?? { shop, items: [], count: 0, subtotal: 0, discount: 0, total: 0, ready: true };
     const items = [...group.items];
     const index = items.findIndex(item => selectionKey(item) === key);
     const existing = items[index];
     const quantity = Math.max(0, Math.min(20, (existing?.quantity ?? 0) + delta));
+    let promote = false;
     if (existing) {
-      if (quantity) items[index] = { ...existing, quantity, total: existing.unit_price * quantity };
-      else items.splice(index, 1);
+      if (quantity) {
+        const updated = { ...existing, quantity, total: existing.unit_price * quantity };
+        if (moveToTop && delta > 0) {
+          items.splice(index, 1);
+          items.unshift(updated);
+          promote = true;
+        } else {
+          items[index] = updated;
+        }
+      } else {
+        items.splice(index, 1);
+      }
     } else if (quantity) {
-      items.push({ ...line, quantity, total: line.unit_price * quantity });
+      items.unshift({ ...line, quantity, total: line.unit_price * quantity });
+      promote = true;
     }
     groups.set(shop.id, { ...group, items, saving: true });
+    if (promote) {
+      order = [shop.id, ...order.filter(id => id !== shop.id)];
+    } else if (!order.includes(shop.id)) {
+      order.push(shop.id);
+    }
   }
-  return recomputeCart([...groups.values()]);
+  return recomputeCart(order.map(id => groups.get(id)!).filter(Boolean));
 }
 
 function pendingChanges(client: QueryClient) {
@@ -104,7 +122,7 @@ async function flushCart(client: QueryClient) {
       }
       try {
         const existing = cartLines(client.getQueryData<Cart>(cartKey)).find(line => selectionKey(line) === change.key);
-        const serverCart = sent > 0
+        const serverCart = sent > 0 && (change.moveToTop !== false || !existing)
           ? await cartRequest("/cart/items", "POST", { product_id: change.line.product_id, quantity: sent,
               options: change.line.option_ids ?? change.line.options.map(option => option.id), note: change.line.note })
           : existing ? await cartRequest(`/cart/items/${encodeURIComponent(existing.id)}`, "PATCH", { delta: sent })
@@ -138,7 +156,7 @@ async function flushCart(client: QueryClient) {
   }
 }
 
-function changeCart(client: QueryClient, shop: Shop, line: Line, delta: 1 | -1) {
+function changeCart(client: QueryClient, shop: Shop, line: Line, delta: 1 | -1, moveToTop = false) {
   const key = selectionKey(line);
   const pending = pendingChanges(client);
   const current = cartPreview(client.getQueryData<Cart>(cartKey), pending);
@@ -148,8 +166,8 @@ function changeCart(client: QueryClient, shop: Shop, line: Line, delta: 1 | -1) 
   void client.cancelQueries({ queryKey: cartKey });
   const previous = pending.find(item => item.key === key);
   client.setQueryData<PendingChange[]>(pendingAddsKey, previous
-    ? pending.map(item => item.key === key ? { ...item, delta: item.delta + delta } : item)
-    : [...pending, { shop, line, delta, key }]);
+    ? pending.map(item => item.key === key ? { ...item, delta: item.delta + delta, moveToTop: moveToTop || item.moveToTop } : item)
+    : [...pending, { shop, line, delta, key, moveToTop }]);
   void flushCart(client);
 }
 
@@ -313,7 +331,7 @@ export function useAddItem() {
       quantity: 1, note: note.trim(), options: selected, option_ids: selected.map(option => option.id),
       unit_price: price, total: price, available: shop.accepting && product.available, photo_url: product.photo_url,
     };
-    changeCart(client, shop, line, 1);
+    changeCart(client, shop, line, 1, true);
   }, [client]);
   return { mutate };
 }

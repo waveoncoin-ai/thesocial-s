@@ -116,6 +116,8 @@ def add_line(
     quantity: int,
     options: list[str],
     note: str,
+    *,
+    move_to_top: bool = True,
 ) -> None:
     row = db.execute(
         select(Product, Shop).join(Shop, Product.shop_id == Shop.id).where(Product.id == product_id)
@@ -144,19 +146,25 @@ def add_line(
             updated = item["quantity"] + quantity
             if updated > MAX_QUANTITY:
                 raise HTTPException(422, "This item reached its quantity limit.")
-            items[index] = item | {"quantity": updated}
+            updated_item = item | {"quantity": updated}
+            if move_to_top and index > 0:
+                items.pop(index)
+                items.insert(0, updated_item)
+            else:
+                items[index] = updated_item
             break
     else:
         if len(items) >= MAX_LINES:
             raise HTTPException(422, "Your cart reached its item limit.")
-        items.append(
+        items.insert(
+            0,
             {
                 "id": identifier(),
                 "product_id": product.id,
                 "quantity": quantity,
                 "options": chosen,
                 "note": note,
-            }
+            },
         )
     cart.items = items
 

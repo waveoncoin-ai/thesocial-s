@@ -123,12 +123,12 @@ class AddInput(BaseModel):
 
 class QuantityInput(BaseModel):
     quantity: int | None = Field(default=None, ge=0, le=20)
-    delta: int | None = Field(default=None, ge=-20, le=-1)
+    delta: int | None = Field(default=None, ge=-20, le=20)
 
     @model_validator(mode="after")
     def one_quantity_change(self):
-        if (self.quantity is None) == (self.delta is None):
-            raise ValueError("Provide either quantity or delta.")
+        if (self.quantity is None) == (self.delta is None) or self.delta == 0:
+            raise ValueError("Provide either quantity or a non-zero delta.")
         return self
 
 
@@ -676,7 +676,15 @@ def update_item(line_id: str, body: QuantityInput, request: Request, response: R
     quantity = body.quantity if body.quantity is not None else max(0, item["quantity"] + body.delta)
     if quantity > item["quantity"]:
         # Legacy absolute quantity increases must also validate live stock and options.
-        add_line(db, cart, item["product_id"], quantity - item["quantity"], item["options"], item["note"])
+        add_line(
+            db,
+            cart,
+            item["product_id"],
+            quantity - item["quantity"],
+            item["options"],
+            item["note"],
+            move_to_top=False,
+        )
     else:
         cart.items = [
             line | {"quantity": quantity} if line["id"] == line_id else line
