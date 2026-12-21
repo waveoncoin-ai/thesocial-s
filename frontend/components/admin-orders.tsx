@@ -1,9 +1,9 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Banknote, Check, ClipboardList, PhoneCall, Smartphone, UserRound, Utensils } from "lucide-react";
-import { useId, useMemo, useState } from "react";
-import { api, formatIndianPhone, orderReference, orderBusinessDay, rupees, statusLabel, telPhoneHref, type Dashboard, type Line, type Product, type ShopOrder, type Status } from "@/lib/api";
+import { Banknote, Check, ChevronDown, ClipboardList, PhoneCall, Smartphone, UserRound, Utensils } from "lucide-react";
+import { useId, useEffect, useMemo, useState } from "react";
+import { api, currentBusinessDate, formatIndianPhone, msUntilNextBusinessDay, orderReference, orderBusinessDay, rupees, statusLabel, telPhoneHref, type Dashboard, type Line, type Product, type ShopOrder, type Status } from "@/lib/api";
 import { DishPhoto, Empty, Problem } from "./shared";
 import { Button } from "./ui/button";
 
@@ -15,10 +15,47 @@ const nextStatus: Partial<Record<Status, { status: Status; label: string }>> = {
 const isOrderDone = (order: ShopOrder) => order.status === "ready" || order.status === "completed";
 
 export function OrderQueue({ dashboard, showShop }: { dashboard: Dashboard; showShop: boolean }) {
+  const client = useQueryClient();
   const [filter, setFilter] = useState<"open" | "completed">("open");
+  const [businessDay, setBusinessDay] = useState(() => currentBusinessDate());
+
+  useEffect(() => {
+    const syncDay = () => {
+      const next = currentBusinessDate();
+      setBusinessDay(prev => {
+        if (prev !== next) {
+          void client.invalidateQueries({ queryKey: ["dashboard"] });
+          return next;
+        }
+        return prev;
+      });
+    };
+    const timer = window.setTimeout(() => {
+      syncDay();
+    }, Math.min(msUntilNextBusinessDay() + 1000, 2_147_000_000));
+    const onFocus = () => syncDay();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [businessDay, client]);
+
   const products = useMemo(() => new Map(dashboard.products.map(product => [product.id, product])), [dashboard.products]);
-  const active = dashboard.orders.filter(order => !isOrderDone(order));
-  const completed = dashboard.orders.filter(isOrderDone);
+  const todayOrders = useMemo(
+    () => dashboard.orders.filter(order => !order.business_date || order.business_date === businessDay),
+    [dashboard.orders, businessDay],
+  );
+  const active = todayOrders
+    .filter(order => !isOrderDone(order))
+    .sort((a, b) => {
+      const aPending = a.payment_status === "pending" || a.status === "received" ? 0 : 1;
+      const bPending = b.payment_status === "pending" || b.status === "received" ? 0 : 1;
+      return aPending - bPending;
+    });
+  const completed = todayOrders.filter(isOrderDone);
   const orders = filter === "open" ? active : completed;
 
   return <div className="stack">
@@ -33,7 +70,7 @@ export function OrderQueue({ dashboard, showShop }: { dashboard: Dashboard; show
     {orders.length ? <div className="stack">{orders.map(order =>
       <Ticket key={order.id} order={order} products={products} showShop={showShop} />
     )}</div> : <Empty icon={<ClipboardList />} title={filter === "open" ? "No open orders" : "No completed orders"}
-      body={filter === "open" ? "New orders appear here after checkout." : "Orders appear here after they are marked ready."} />}
+      body={filter === "open" ? "New orders appear here after checkout. Orders reset daily at 3:00 AM." : "Orders appear here after they are marked ready."} />}
   </div>;
 }
 
@@ -65,15 +102,20 @@ function Ticket({ order, products, showShop }: {
 }) {
   const client = useQueryClient();
   const headingId = useId();
+  const [expanded, setExpanded] = useState(false);
   const awaitingPayment = order.payment_status === "pending";
   const isUpi = order.payment_status === "pending" || order.payment_status === "confirmed";
   const orderTotal = order.subtotal - order.discount;
   const action = nextStatus[order.status];
+  const isCompactEligible = !awaitingPayment && (order.status === "accepted" || isOrderDone(order));
+  const showCompact = isCompactEligible && !expanded;
   const customerPhone = formatIndianPhone(order.customer_phone);
   const callHref = telPhoneHref(order.customer_phone);
+  const itemSummary = order.items.map(item => `${item.quantity}× ${item.name}`).join(", ");
   const refresh = async (updated: ShopOrder) => {
     // Use the authoritative mutation result immediately; background reads refresh
     // other metrics without making the next order button wait on an extra request.
+    setExpanded(false);
     await client.cancelQueries({ queryKey: ["dashboard"] });
     client.setQueriesData<Dashboard>({ queryKey: ["dashboard"] }, previous => previous ? {
       ...previous, orders: previous.orders.map(ticket => ticket.id === updated.id && Date.parse(updated.updated_at) >= Date.parse(ticket.updated_at) ? updated : ticket),
@@ -98,10 +140,72 @@ function Ticket({ order, products, showShop }: {
         ? "New order"
         : statusLabel[order.status];
 
+  const orderNo = `#${orderReference(order.order_number, order.order_id)}`;
+
+  if (showCompact) {
+    return (
+      <section className={`surface ticket ticket-compact ${isOrderDone(order) ? "is-done" : "is-accepted"}`} aria-labelledby={headingId}>
+        <div
+          className="ticket-compact-row"
+          role="button"
+          tabIndex={0}
+          aria-expanded={false}
+          aria-label={`Expand order ${orderNo}`}
+          onClick={() => setExpanded(true)}
+          onKeyDown={event => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              setExpanded(true);
+            }
+          }}
+        >
+          <span id={headingId} className="ticket-compact-num">
+            {orderNo}
+            {showShop && <small>{order.shop_name}</small>}
+          </span>
+          <span className="ticket-compact-items" title={itemSummary}>{itemSummary}</span>
+          {callHref && customerPhone ? (
+            <a
+              href={callHref}
+              className="ticket-call-compact"
+              aria-label={`Call ${order.customer_name || "customer"} at ${customerPhone}`}
+              onClick={event => event.stopPropagation()}
+            >
+              <PhoneCall size={13} aria-hidden="true" />
+              <span>{customerPhone}</span>
+            </a>
+          ) : (
+            <span className="ticket-compact-phone muted">{customerPhone || "—"}</span>
+          )}
+          <strong className="ticket-compact-total">{rupees(orderTotal)}</strong>
+          <div className="ticket-compact-action" onClick={event => event.stopPropagation()}>
+            {action ? (
+              <Button
+                type="button"
+                className="ticket-compact-btn"
+                disabled={update.isPending}
+                onClick={() => update.mutate()}
+              >
+                {update.isPending ? "Updating…" : action.label}
+              </Button>
+            ) : (
+              <span className={`ticket-pay-pill ${order.payment_status === "confirmed" ? "upi-paid" : "cash"}`}>
+                {isUpi ? <Smartphone size={11} aria-hidden="true" /> : <Banknote size={11} aria-hidden="true" />}
+                {order.payment_status === "confirmed" ? "UPI" : "Cash"}
+              </span>
+            )}
+          </div>
+          <span className="ticket-compact-chevron" aria-hidden="true"><ChevronDown size={16} /></span>
+        </div>
+        {update.error && <Problem message={update.error.message} />}
+      </section>
+    );
+  }
+
   return <section className="surface ticket" aria-labelledby={headingId}>
     <header className="ticket-head">
       <div>
-        <h2 id={headingId}>Order #{orderReference(order.order_number, order.order_id)}</h2>
+        <h2 id={headingId}>Order {orderNo}</h2>
         {order.business_date && <small className="subtle">{orderBusinessDay(order.business_date)}</small>}
         {showShop && <p>{order.shop_name} · Stand {order.stall}</p>}
       </div>
@@ -113,6 +217,16 @@ function Ticket({ order, products, showShop }: {
         <span className={`status ticket-status ${awaitingPayment ? "awaiting-payment" : order.status}`}>
           {statusText}
         </span>
+        {isCompactEligible && (
+          <button
+            type="button"
+            className="ticket-collapse-btn"
+            aria-label={`Collapse order ${orderNo}`}
+            onClick={() => setExpanded(false)}
+          >
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </header>
     {(order.customer_name || customerPhone) && (

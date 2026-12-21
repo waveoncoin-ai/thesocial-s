@@ -108,6 +108,18 @@ const businessDateFormatter = new Intl.DateTimeFormat("en-IN", { dateStyle: "med
 export const orderPlacedAt = (createdAt: string) => orderDateFormatter.format(new Date(createdAt));
 export const orderBusinessDay = (day: string) => businessDateFormatter.format(new Date(day + "T00:00:00Z"));
 
+// Asia/Kolkata (UTC+05:30) business day rolls over at 03:00 AM IST (shifted UTC+02:30 -> 00:00 UTC).
+const BUSINESS_DAY_SHIFT_MS = 2.5 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+export function currentBusinessDate(nowMs = Date.now()): string {
+  return new Date(nowMs + BUSINESS_DAY_SHIFT_MS).toISOString().slice(0, 10);
+}
+export function msUntilNextBusinessDay(nowMs = Date.now()): number {
+  const shifted = nowMs + BUSINESS_DAY_SHIFT_MS;
+  const elapsed = ((shifted % DAY_MS) + DAY_MS) % DAY_MS;
+  return DAY_MS - elapsed;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);

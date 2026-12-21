@@ -1,6 +1,6 @@
 import re
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
@@ -56,6 +56,12 @@ ADMINS = {"shop_admin", "super_admin"}
 SHOP_ADMINS = {"shop_admin"}
 SUPER = {"super_admin"}
 INDIA = ZoneInfo("Asia/Kolkata")
+BUSINESS_DAY_CUTOFF_HOURS = 3
+
+
+def current_business_date(now: datetime | None = None) -> date:
+    moment = (now or datetime.now(UTC)).astimezone(INDIA)
+    return (moment - timedelta(hours=BUSINESS_DAY_CUTOFF_HOURS)).date()
 
 
 class OrderStatus(BaseModel):
@@ -240,12 +246,17 @@ def dashboard(request: Request, db: DB, expected_role: StaffRole | None = None):
     user = actor(db, request, {expected_role} if expected_role else ADMINS)
     shops = select(Shop).where(Shop.removed.is_(False))
     products = select(Product).join(Shop).where(Product.removed.is_(False), Shop.removed.is_(False))
-    orders = select(ShopOrder)
+    today_business_date = current_business_date()
+    orders = (
+        select(ShopOrder)
+        .join(Order, ShopOrder.order_id == Order.id)
+        .where(Order.business_date == today_business_date)
+    )
     if user.role == "shop_admin":
         shops = shops.where(Shop.id == user.shop_id)
         products = products.where(Product.shop_id == user.shop_id)
         orders = orders.where(ShopOrder.shop_id == user.shop_id)
-    result_orders = db.scalars(orders.order_by(ShopOrder.updated_at.desc()).limit(75)).all()
+    result_orders = db.scalars(orders.order_by(ShopOrder.updated_at.desc()).limit(200)).all()
     shop_logins: dict[str, str] = {}
     if user.role == "super_admin":
         for shop_id, email in db.execute(
