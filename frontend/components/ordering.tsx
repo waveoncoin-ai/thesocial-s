@@ -2,7 +2,7 @@
 
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Banknote, CheckCircle2, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
+import { ArrowRight, Banknote, CheckCircle2, ChevronDown, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, formatIndianPhone, indianDigits, orderReference, orderPlacedAt, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
@@ -29,6 +29,7 @@ function PriceBreakdown({ cart }: { cart: CartGroup }) {
 export function CartScreen({ shopId }: { shopId?: string }) {
   const cart = useCart();
   const update = useUpdateCartQuantity();
+  const [expandedShops, setExpandedShops] = useState<Record<string, boolean>>(() => (shopId ? { [shopId]: true } : {}));
   const groups = cart.preview?.groups.filter(group => !shopId || group.shop.id === shopId) ?? [];
   const menus = useQueries({
     queries: groups.map(group => ({
@@ -38,6 +39,9 @@ export function CartScreen({ shopId }: { shopId?: string }) {
       staleTime: 60_000,
     })),
   });
+  const toggleShop = (id: string) => {
+    setExpandedShops(prev => ({ ...prev, [id]: !(shopId === id ? (prev[id] ?? true) : Boolean(prev[id])) }));
+  };
   if (cart.isPending && !cart.preview) return <Pending label="Loading your cart…" />;
   if (cart.error && !cart.isAdding) return <Problem message={cart.error.message} retry={() => cart.refetch()} />;
   const selected = shopId ? groups[0] : undefined;
@@ -48,48 +52,66 @@ export function CartScreen({ shopId }: { shopId?: string }) {
       <div className="stack">
         {groups.map((group, groupIndex) => {
           const shopMenu = menus[groupIndex]?.data;
+          const isOpen = shopId === group.shop.id ? (expandedShops[group.shop.id] ?? true) : Boolean(expandedShops[group.shop.id]);
+          const panelId = `cart-items-${group.shop.id}`;
           return (
-            <section key={group.shop.id} className="surface cart-shop-card" aria-labelledby={`cart-shop-${group.shop.id}`}>
-              <div className="group-title cart-shop-head">
-                <h2 id={`cart-shop-${group.shop.id}`}><Link href={`/shops/${group.shop.id}`}>{group.shop.name}</Link></h2>
-                <span className="cart-stand-pill">Stand {group.shop.stall}</span>
-              </div>
-              {group.items.map(line => {
-                const productPhoto = line.photo_url ?? shopMenu?.products.find(p => p.id === line.product_id)?.photo_url;
-                return (
-                  <div className="cart-line" key={line.id}>
-                    <div className="cart-item-left">
-                      <div className="cart-item-thumb">
-                        {productPhoto ? (
-                          <img src={productPhoto} alt={line.name} loading="lazy" decoding="async" />
-                        ) : (
-                          <FoodPhoto food={group.shop.photo} className="cart-item-fallback" />
-                        )}
+            <section key={group.shop.id} className={`surface cart-shop-card ${isOpen ? "is-open" : ""}`} aria-labelledby={`cart-shop-${group.shop.id}`}>
+              <button
+                type="button"
+                className="cart-shop-toggle"
+                aria-expanded={isOpen}
+                aria-controls={panelId}
+                onClick={() => toggleShop(group.shop.id)}
+              >
+                <span className="cart-shop-meta">
+                  <span id={`cart-shop-${group.shop.id}`} className="cart-shop-name">{group.shop.name}</span>
+                  <span className="cart-stand-pill">Stand {group.shop.stall}</span>
+                </span>
+                <span className="cart-shop-summary">
+                  <strong className="cart-shop-total">{rupees(group.total)}</strong>
+                  <span className="cart-shop-chevron" aria-hidden="true"><ChevronDown size={18} /></span>
+                </span>
+              </button>
+              {isOpen && (
+                <div id={panelId} className="cart-shop-panel">
+                  {group.items.map(line => {
+                    const productPhoto = line.photo_url ?? shopMenu?.products.find(p => p.id === line.product_id)?.photo_url;
+                    return (
+                      <div className="cart-line" key={line.id}>
+                        <div className="cart-item-left">
+                          <div className="cart-item-thumb">
+                            {productPhoto ? (
+                              <img src={productPhoto} alt={line.name} loading="lazy" decoding="async" />
+                            ) : (
+                              <FoodPhoto food={group.shop.photo} className="cart-item-fallback" />
+                            )}
+                          </div>
+                          <div className="cart-item-copy">
+                            <strong className="cart-item-name">{line.name}</strong>
+                            {!!line.options.length && <p className="cart-item-meta">{line.options.map(o => o.name).join(", ")}</p>}
+                            {line.note && <p className="cart-item-meta">{line.note}</p>}
+                            {!line.available && <p className="unavailable">Currently unavailable</p>}
+                            <span className="cart-item-price">{rupees(line.total)}</span>
+                          </div>
+                        </div>
+                        <div className="cart-item-right">
+                          <div className="stepper" aria-label={`Quantity for ${line.name}`}>
+                            <button type="button" onClick={() => update.mutate(group.shop, line, -1)}
+                              aria-label={line.quantity === 1 ? `Remove ${line.name}` : `Decrease ${line.name} quantity`}>
+                              <Minus size={15} />
+                            </button>
+                            <span>{line.quantity}</span>
+                            <button type="button" disabled={!line.available || line.quantity >= 20}
+                              onClick={() => update.mutate(group.shop, line, 1)} aria-label={`Increase ${line.name} quantity`}><Plus size={15} /></button>
+                          </div>
+                        </div>
                       </div>
-                      <div className="cart-item-copy">
-                        <strong className="cart-item-name">{line.name}</strong>
-                        {!!line.options.length && <p className="cart-item-meta">{line.options.map(o => o.name).join(", ")}</p>}
-                        {line.note && <p className="cart-item-meta">{line.note}</p>}
-                        {!line.available && <p className="unavailable">Currently unavailable</p>}
-                        <span className="cart-item-price">{rupees(line.total)}</span>
-                      </div>
-                    </div>
-                    <div className="cart-item-right">
-                      <div className="stepper" aria-label={`Quantity for ${line.name}`}>
-                        <button type="button" onClick={() => update.mutate(group.shop, line, -1)}
-                          aria-label={line.quantity === 1 ? `Remove ${line.name}` : `Decrease ${line.name} quantity`}>
-                          <Minus size={15} />
-                        </button>
-                        <span>{line.quantity}</span>
-                        <button type="button" disabled={!line.available || line.quantity >= 20}
-                          onClick={() => update.mutate(group.shop, line, 1)} aria-label={`Increase ${line.name} quantity`}><Plus size={15} /></button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                  <PriceBreakdown cart={group} />
+                </div>
+              )}
               <div className="cart-shop-checkout">
-                <PriceBreakdown cart={group} />
                 {group.ready ? <PaletteGlassButton asChild className="wide" icon={<ArrowRight size={18} aria-hidden="true" />}>
                   <Link href={`/checkout?shop=${encodeURIComponent(group.shop.id)}`}>{`Checkout ${group.shop.name}`}</Link>
                 </PaletteGlassButton> : <p className="unavailable">Remove unavailable items in this cart to check out.</p>}

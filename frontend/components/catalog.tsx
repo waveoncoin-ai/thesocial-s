@@ -317,20 +317,22 @@ export function ShopDirectory({ data }: { data: Storefront }) {
                               lines={cart.preview?.groups.find(group => group.shop.id === shop.id)?.items.filter(line => line.product_id === product.id) ?? []}
                               add={() => product.options.length ? setInspecting({ product, shop }) : addProduct(shop, product)} adjust={adjust.mutate} />
                           </div>
-                          <div className="kitchen-dish-title-row">
-                            <span className="diet-mark veg" title="Vegetarian" aria-hidden="true">
-                              <i />
-                            </span>
-                            <button
-                              type="button"
-                              className="kitchen-dish-name kitchen-dish-name-btn"
-                              onClick={() => setInspecting({ product, shop })}
-                            >
-                              {product.name}
-                            </button>
-                          </div>
-                          <div className="kitchen-dish-price-row">
-                            <span className="kitchen-price-normal">{rupees(product.price)}</span>
+                          <div className="kitchen-dish-body">
+                            <div className="kitchen-dish-title-row">
+                              <span className="diet-mark veg" title="Vegetarian" aria-hidden="true">
+                                <i />
+                              </span>
+                              <button
+                                type="button"
+                                className="kitchen-dish-name kitchen-dish-name-btn"
+                                onClick={() => setInspecting({ product, shop })}
+                              >
+                                {product.name}
+                              </button>
+                            </div>
+                            <div className="kitchen-dish-price-row">
+                              <span className="kitchen-price-normal">{rupees(product.price)}</span>
+                            </div>
                           </div>
                         </div>
                       );
@@ -498,23 +500,25 @@ export function ShopMenu({ id }: { id: string }) {
                     lines={shopCart?.items.filter(line => line.product_id === product.id) ?? []}
                     add={() => product.options.length ? setInspecting({ product }) : addProduct(product)} adjust={adjust.mutate} />
                 </div>
-                <div className="kitchen-dish-title-row">
-                  <span className="diet-mark veg" title="Vegetarian" aria-hidden="true">
-                    <i />
-                  </span>
-                  <button
-                    type="button"
-                    className="kitchen-dish-name kitchen-dish-name-btn"
-                    onClick={() => setInspecting({ product })}
-                  >
-                    {product.name}
-                  </button>
-                </div>
-                <div className="menu-card-footer">
-                  <strong className="kitchen-price-normal">{rupees(product.price)}</strong>
-                  {!product.options.length && canAdd && (
-                    <button type="button" className="menu-card-note" onClick={() => setInspecting({ product, showNote: true })}>Add a note</button>
-                  )}
+                <div className="menu-card-body">
+                  <div className="kitchen-dish-title-row">
+                    <span className="diet-mark veg" title="Vegetarian" aria-hidden="true">
+                      <i />
+                    </span>
+                    <button
+                      type="button"
+                      className="kitchen-dish-name kitchen-dish-name-btn"
+                      onClick={() => setInspecting({ product })}
+                    >
+                      {product.name}
+                    </button>
+                  </div>
+                  <div className="menu-card-footer">
+                    <strong className="kitchen-price-normal">{rupees(product.price)}</strong>
+                    {!product.options.length && canAdd && (
+                      <button type="button" className="menu-card-note" onClick={() => setInspecting({ product, showNote: true })}>Add a note</button>
+                    )}
+                  </div>
                 </div>
               </article>
             );

@@ -181,8 +181,9 @@ svg { flex-shrink:0; }
 .kitchen-rec-label i { flex:1; height:1px; background:#e5e7eb; }
 .kitchen-dish-rail { display:flex; gap:11px; overflow-x:auto; overflow-y:visible; overscroll-behavior-x:contain; scroll-snap-type:x proximity; padding:2px 2px 4px; scrollbar-width:none; -webkit-overflow-scrolling:touch; max-width:100%; contain:layout style; }
 .kitchen-dish-rail::-webkit-scrollbar { display:none; }
-.kitchen-dish-card { flex:0 0 138px; display:grid; grid-template-rows:auto 1fr auto; gap:6px; align-content:start; scroll-snap-align:start; }
-.kitchen-dish-media { position:relative; width:138px; height:112px; border-radius:14px; overflow:hidden; background:#f5f5f4; border:1px solid #eceae6; }
+.kitchen-dish-card { flex:0 0 138px; display:grid; grid-template-rows:auto 1fr; gap:0; align-content:start; scroll-snap-align:start; background:#ffffff; border:1px solid #e7e5e4; border-radius:14px; overflow:hidden; box-shadow:0 2px 8px rgba(24,16,12,.05); }
+.kitchen-dish-media { position:relative; width:100%; height:112px; border-radius:0; overflow:hidden; background:#f5f5f4; border:0; border-bottom:1px solid #f0ece6; }
+.kitchen-dish-body { display:grid; gap:4px; padding:8px 8px 9px; background:#ffffff; min-width:0; }
 .kitchen-dish-img-link { display:block; width:100%; height:100%; }
 .kitchen-dish-img-link img, .kitchen-dish-fallback { width:100%; height:100%; object-fit:cover; display:block; }
 .kitchen-dish-title-row { display:flex; align-items:center; gap:5px; min-width:0; }
@@ -248,12 +249,15 @@ svg { flex-shrink:0; }
 .tab.active { border-color:var(--primary); }
 .menu-group { display:grid; gap:10px; margin:5px 0; min-width:0; content-visibility:auto; contain-intrinsic-size:auto 340px; }
 .menu-grid-2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; min-width:0; }
-.menu-card-2 { display:grid; grid-template-rows:auto auto auto; gap:6px; min-width:0; font-family:var(--sans); }
-.menu-card-media { position:relative; width:100%; aspect-ratio:4 / 3; border-radius:16px; overflow:hidden; background:#f5f5f4; border:1px solid #eceae6; }
+.menu-card-2 { display:grid; grid-template-rows:auto 1fr; gap:0; min-width:0; font-family:var(--sans); background:#ffffff; border:1px solid #e7e5e4; border-radius:16px; overflow:hidden; box-shadow:0 4px 14px rgba(24,16,12,.08); }
+.menu-card-media { position:relative; width:100%; aspect-ratio:4 / 3; border-radius:0; overflow:hidden; background:#f5f5f4; border:0; border-bottom:1px solid #f0ece6; }
+.menu-card-body { display:grid; gap:6px; align-content:space-between; padding:9px 10px 10px; background:#ffffff; min-width:0; }
 .menu-card-media img, .menu-card-fallback { width:100%; height:100%; object-fit:cover; display:block; }
 .menu-card-unavail { position:absolute; left:8px; top:8px; background:rgba(23,23,23,.82); color:#ffffff; font-size:10px; font-weight:750; padding:3px 7px; border-radius:999px; }
 .menu-card-footer { display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0; }
-.menu-card-note { font-size:11.5px; font-weight:650; color:var(--soft); text-decoration:underline; text-underline-offset:3px; white-space:nowrap; padding:2px 0; }
+.menu-card-note { font-size:11.5px; font-weight:650; color:#52525b; text-decoration:underline; text-underline-offset:3px; white-space:nowrap; padding:2px 0; }
+.app-shell[data-theme-colours] :is(.menu-card-2,.kitchen-dish-card) :is(.kitchen-dish-name,.kitchen-price-normal) { color:#111827; }
+.app-shell[data-theme-colours] .menu-card-2 .menu-card-note { color:#52525b; }
 .menu-card-open { display:block; width:100%; height:100%; padding:0; border:0; background:transparent; }
 .kitchen-dish-img-link { display:block; width:100%; height:100%; padding:0; border:0; background:transparent; }
 .kitchen-dish-name-btn { padding:0; border:0; background:transparent; text-align:left; }
@@ -300,11 +304,18 @@ svg { flex-shrink:0; }
 .checkbox-row span { flex:1; }
 .group-title { justify-content:space-between; }
 .group-title span:not(.status) { font-size:11px; color:var(--soft); white-space:nowrap; }
-.cart-shop-card { display:grid; gap:4px; font-family:var(--sans); }
-.cart-shop-head { padding-bottom:6px; border-bottom:1px solid var(--border); }
-.cart-shop-checkout { display:grid; gap:8px; margin-top:8px; }
-.cart-shop-checkout .totals { border:0; padding:3px 0; }
-.cart-stand-pill { font-size:11px; font-weight:750; color:var(--foreground); background:var(--tint); padding:4px 8px; border-radius:999px; }
+.cart-shop-card { display:grid; gap:10px; font-family:var(--sans); }
+.cart-shop-toggle { width:100%; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:2px 0; border:0; background:transparent; color:inherit; text-align:left; min-width:0; }
+.cart-shop-meta { display:flex; align-items:center; gap:8px; min-width:0; flex:1; }
+.cart-shop-name { font-size:17px; font-weight:800; letter-spacing:-.02em; color:var(--foreground); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cart-shop-summary { display:inline-flex; align-items:center; gap:6px; flex:none; }
+.cart-shop-total { font-size:16px; font-weight:820; font-variant-numeric:tabular-nums; color:var(--foreground); white-space:nowrap; }
+.cart-shop-chevron { display:grid; place-items:center; color:var(--soft); transition:transform .16s ease; }
+.cart-shop-card.is-open .cart-shop-chevron { transform:rotate(180deg); }
+.cart-shop-panel { display:grid; gap:4px; border-top:1px solid var(--border); padding-top:2px; }
+.cart-shop-panel .totals { border:0; border-top:1px solid var(--border); padding:8px 0 2px; margin-top:4px; }
+.cart-shop-checkout { display:grid; gap:8px; }
+.cart-stand-pill { font-size:11px; font-weight:750; color:var(--foreground); background:var(--tint); padding:4px 8px; border-radius:999px; white-space:nowrap; flex:none; }
 .cart-line { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; border-bottom:1px solid var(--border); }
 .cart-line:last-of-type { border-bottom:0; padding-bottom:4px; }
 .cart-item-left { display:flex; align-items:center; gap:11px; min-width:0; flex:1; }
