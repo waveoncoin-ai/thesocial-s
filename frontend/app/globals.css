@@ -364,10 +364,10 @@ svg { flex-shrink:0; }
 .form-field input[type="color"] { padding:4px; width:44px; }
 .prefix-input { display:flex; align-items:center; gap:7px; }
 .prefix-input > span { padding:10px; border:1px solid var(--border); border-radius:10px; }
-.auth-panel { max-width:460px; width:100%; margin:4px auto; display:grid; gap:10px; }
-.auth-panel h1 { font-family:var(--display); font-size:32px; line-height:1; letter-spacing:-.044em; }
-.glass-auth-form { font-family:var(--sans); gap:14px; margin-top:4px; }
-.glass-field { display:grid; gap:6px; min-width:0; }
+.auth-panel { max-width:460px; width:100%; margin:0 auto; padding:16px; display:grid; gap:8px; }
+.auth-panel h1 { font-family:var(--display); font-size:28px; line-height:1.05; letter-spacing:-.04em; }
+.glass-auth-form { font-family:var(--sans); gap:10px; margin-top:2px; }
+.glass-field { display:grid; gap:4px; min-width:0; }
 .glass-field-label { padding-inline:14px; font-size:13.5px; font-weight:650; color:var(--foreground); }
 .glass-error-slot { position:absolute; inset-inline:0; top:100%; margin-top:6px; z-index:10; }
 .glass-phone-prefix { display:inline-flex; align-items:center; gap:5px; padding-inline-end:8px; margin-inline-end:2px; border-right:1px solid color-mix(in srgb,currentColor 28%,transparent); font-size:14px; font-weight:700; white-space:nowrap; }
@@ -821,8 +821,7 @@ svg { flex-shrink:0; }
 .legal-contact-details > div { display:grid; gap:4px; padding:11px 12px; background:var(--tint); border-radius:12px; }
 .legal-contact-details dt { font-size:12px; font-weight:700; color:var(--soft); }
 .legal-contact-details dd { font-size:14px; margin:0; }
-.legal-consent { display:flex; align-items:flex-start; gap:11px; padding:12px 13px; border:1px solid var(--border); border-radius:15px; color:var(--foreground); background:var(--card); font-size:13px; line-height:1.55; }
-.legal-consent input[type="checkbox"] { flex:0 0 20px; width:20px; height:20px; min-height:20px; margin:3px 0 0; appearance:auto; accent-color:var(--primary); cursor:pointer; }
+.legal-consent { display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--border); border-radius:14px; color:var(--foreground); background:var(--card); font-size:12.5px; line-height:1.4; }
+.legal-consent input[type="checkbox"] { flex:0 0 18px; width:18px; height:18px; min-height:18px; margin:0; appearance:auto; accent-color:var(--primary); cursor:pointer; }
 .legal-consent label { cursor:pointer; }
-.legal-consent small { display:block; margin-top:6px; font-size:12px; color:var(--soft); }
 .legal-accept-panel { padding:18px; }

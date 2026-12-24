@@ -27,10 +27,7 @@ export function LegalCheckbox({ checked, onChange, disabled = false }: { checked
   return <div className="legal-consent">
     <input id={id} type="checkbox" required checked={checked} onChange={event => onChange(event.currentTarget.checked)} disabled={disabled}
       aria-labelledby={`${id}-label`} />
-    <div>
-      <span id={`${id}-label`}><label htmlFor={id}>I agree to the </label><PolicyLink href="/terms-and-conditions" separate>Terms and Conditions</PolicyLink> and acknowledge the <PolicyLink href="/privacy-policy" separate>Privacy Policy</PolicyLink>.</span>
-      <small>Includes the <PolicyLink href="/refund-policy" separate>Cancellation & Refund Policy</PolicyLink> and <PolicyLink href="/pickup-policy" separate>Order & Pickup Policy</PolicyLink>.</small>
-    </div>
+    <span id={`${id}-label`}><label htmlFor={id}>I agree to the </label><PolicyLink href="/terms-and-conditions" separate>Terms and Conditions</PolicyLink><label htmlFor={id}> and </label><PolicyLink href="/privacy-policy" separate>Privacy Policy</PolicyLink>.</span>
   </div>;
 }
 
