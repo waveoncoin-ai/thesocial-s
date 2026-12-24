@@ -8,6 +8,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { api, ApiError, formatIndianPhone, indianDigits, orderReference, orderPlacedAt, rupees, statusLabel, type CartGroup, type Menu, type Order, type User } from "@/lib/api";
 import { customerOrderScope, orderDetailKey, orderHistoryKey, setSessionUser, useCart, useOrderHistory, useUpdateCartQuantity, useUser } from "@/lib/queries";
 import { navigateStorefront } from "@/lib/storefront-navigation";
+import { LEGAL_VERSION, legalPayload } from "@/lib/legal";
+import { LegalCheckbox, LegalConsentPanel } from "./legal";
 import { broadcastCartChange, useCartClient } from "./cart-provider";
 import { Checkbox } from "./liquid-glass/controls/Checkbox";
 import { GlassInput, GlassInputError } from "./liquid-glass/glass-input";
@@ -136,6 +138,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [nameMissing, setNameMissing] = useState(false);
   const [phoneMissing, setPhoneMissing] = useState(false);
   const [phoneMismatch, setPhoneMismatch] = useState(false);
@@ -147,6 +150,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
     email: email.trim(),
     name: fullName.trim(),
     phone: phone.length === 10 ? `+91${phone}` : phone,
+    ...legalPayload(acceptedLegal),
   };
   const phoneInvalid = phoneMissing || phoneMismatch;
   const emailInvalid = missing || mismatch;
@@ -196,7 +200,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
     <p>{sent ? `Enter the six-digit code sent to ${identity.email}${formatIndianPhone(identity.phone) ? ` (${formatIndianPhone(identity.phone)})` : ""}.` : "Enter your name, +91 mobile number, and email to verify and track your orders."}</p>
     <form className="stack glass-auth-form" onSubmit={(event: FormEvent) => {
       event.preventDefault();
-      if (submitting) return;
+      if (submitting || !acceptedLegal) return;
       if (sent) verify.mutate();
       else send.mutate();
     }}>
@@ -291,6 +295,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
           </Field>
         </>
       )}
+      {!sent && <LegalCheckbox checked={acceptedLegal} onChange={setAcceptedLegal} disabled={submitting} />}
       {(verify.error || send.error) && <Problem message={(verify.error || send.error)?.message ?? ""} />}
       <div
         ref={slot}
@@ -300,7 +305,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
           type="submit"
           lightweight
           className="glass-auth-submit wide"
-          disabled={submitting}
+          disabled={submitting || !acceptedLegal}
           aria-busy={submitting}
         >
           {sent
@@ -309,7 +314,7 @@ export function CustomerLogin({ destination }: { destination: string }) {
         </PaletteGlassButton>
       </div>
       {sent && <div className="secondary-actions">
-        <Button type="button" variant="ghost" onClick={() => { setSent(false); setCode(""); verify.reset(); send.reset(); }} disabled={submitting}>Change email</Button>
+        <Button type="button" variant="ghost" onClick={() => { setSent(false); setCode(""); setAcceptedLegal(false); verify.reset(); send.reset(); }} disabled={submitting}>Change email</Button>
         <Button type="button" variant="ghost" onClick={() => send.mutate()} disabled={submitting}>
           {send.isPending ? "Sending code…" : "Resend code"}
         </Button>
@@ -340,7 +345,7 @@ export function Checkout({ shopId }: { shopId?: string }) {
       api<Order>(`/checkout/shops/${encodeURIComponent(value.shop.id)}`, "POST", {
         key: checkoutKey(value, method), expected_total: value.total, method,
       }),
-    onError: () => { void cart.refetch(); },
+    onError: error => { void cart.refetch(); if (error instanceof ApiError && error.status === 428) void client.invalidateQueries({ queryKey: ["user"] }); },
     onSuccess: (order, { method }) => {
       if (customerOrderScope(user.data)) {
         client.setQueryData(orderDetailKey(user.data, order.id), order);
@@ -381,6 +386,10 @@ export function Checkout({ shopId }: { shopId?: string }) {
     body="Open a shop cart to check out." href="/cart" action="View shop carts" />;
   const shopQuery = `?shop=${encodeURIComponent(group.shop.id)}`;
   if (user.data?.role !== "customer") return <CustomerLogin destination={`/checkout${shopQuery}`} />;
+  if (user.data.legal_version !== LEGAL_VERSION || !user.data.legal_accepted_at) return <>
+    <PageTitle title={group.shop.name} eyebrow="SHOP CHECKOUT" back={`/cart${shopQuery}`} />
+    <LegalConsentPanel user={user.data} />
+  </>;
   const missingUpi = paymentMethod === "upi" && group.total > 0 && !group.shop.upi_enabled;
   const checkoutError = pay.error instanceof ApiError && pay.error.status === 404 && pay.error.message === "Not Found"
     ? "Shop checkout needs the latest server update. Please refresh after the server is updated."

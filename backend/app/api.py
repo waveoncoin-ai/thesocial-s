@@ -26,6 +26,7 @@ from .catalog_cache import cached_photo, catalog_response, store_catalog_entry
 from .config import settings
 from .db import SessionLocal, database
 from .email_delivery import EmailDeliveryError, send_login_code
+from .legal import LEGAL_VERSION, LegalAcceptanceInput, record_legal_acceptance, require_legal_acceptance
 from .models import (
     Branding,
     Craving,
@@ -85,7 +86,7 @@ def normalize_indian_phone(value: str) -> str:
     return f"+91{digits}"
 
 
-class EmailInput(BaseModel):
+class EmailInput(LegalAcceptanceInput):
     email: Email
     name: CustomerName | None = None
     phone: str | None = None
@@ -155,6 +156,8 @@ def auth_json(user: User) -> dict:
         "phone": user.phone,
         "shop_id": user.shop_id,
         "password_change_required": user.password_change_required,
+        "legal_version": user.legal_version,
+        "legal_accepted_at": user.legal_accepted_at.isoformat() + "Z" if user.legal_accepted_at else None,
     }
 
 
@@ -429,6 +432,7 @@ def require_deliverable_email(email: str) -> None:
 
 @api.post("/auth/email-code")
 def request_email_code(body: EmailInput, request: Request, db: DB):
+    require_legal_acceptance(body)
     require_deliverable_email(body.email)
     limit(db, f"email-code-ip:{request.client.host}", 60, 15, commit=False)
     try:
@@ -468,6 +472,7 @@ def request_email_code(body: EmailInput, request: Request, db: DB):
 
 @api.post("/auth/email-code/verify")
 def verify_email_code(body: EmailOtpInput, request: Request, response: Response, db: DB):
+    require_legal_acceptance(body)
     require_deliverable_email(body.email)
     limit(db, f"email-code-verify-ip:{request.client.host}", 120, 15)
     key = digest(f"email-code-address:{body.email}")
@@ -496,7 +501,20 @@ def verify_email_code(body: EmailOtpInput, request: Request, response: Response,
         user.name = body.name
     if body.phone is not None:
         user.phone = body.phone
+    record_legal_acceptance(db, user)
     sign_in(db, request, response, user)
+    return auth_json(user)
+
+
+@api.post("/auth/legal-acceptance")
+def accept_legal(body: LegalAcceptanceInput, request: Request, db: DB):
+    require_legal_acceptance(body)
+    customer = actor(db, request, {"customer"})
+    user = db.scalar(select(User).where(User.id == customer.id).with_for_update().execution_options(populate_existing=True))
+    if user is None or not user.active or user.role != "customer":
+        raise HTTPException(403, "This account cannot perform that action.")
+    record_legal_acceptance(db, user)
+    db.commit()
     return auth_json(user)
 
 
@@ -728,6 +746,8 @@ def place_order(
     existing = db.scalar(select(Order).where(*identity))
     if existing:
         return order_json(db, existing, payment_links=True)
+    if user.legal_version != LEGAL_VERSION or user.legal_accepted_at is None:
+        raise HTTPException(428, "Accept the current Terms and Conditions and Privacy Policy before placing an order.")
     if cart is None:
         raise HTTPException(409, "This cart is empty.")
     totals = quote(db, cart, shop_id=shop_id)

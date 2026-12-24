@@ -39,6 +39,7 @@ from app import api
 from app.catalog_cache import invalidate_catalog
 from app.db import engine, uses_supabase_transaction_pooler
 from app.main import app
+from app.legal import LEGAL_VERSION
 from app.models import Base
 from tests.catalog_fixture import seed_catalog
 
@@ -78,13 +79,15 @@ def email_outbox(monkeypatch):
 @pytest.fixture
 def customer(email_outbox):
     with TestClient(app, base_url="https://testserver") as client:
-        response = client.post("/api/v1/auth/email-code", json={"email": "customer@example.com"})
+        response = client.post("/api/v1/auth/email-code", json={"email": "customer@example.com", "accepted_legal": True, "legal_version": LEGAL_VERSION})
         assert response.status_code == 200
         signed_in = client.post(
             "/api/v1/auth/email-code/verify",
             json={
                 "email": "customer@example.com",
                 "code": email_outbox["customer@example.com"],
+                "accepted_legal": True,
+                "legal_version": LEGAL_VERSION,
             },
         )
         assert signed_in.json()["role"] == "customer"

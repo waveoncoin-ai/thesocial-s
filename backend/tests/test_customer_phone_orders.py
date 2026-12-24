@@ -4,6 +4,7 @@ from sqlalchemy import select
 from app import api
 from app.db import SessionLocal
 from app.main import app
+from app.legal import LEGAL_VERSION
 from app.models import LoginLimit, User
 
 API = "/api/v1"
@@ -23,17 +24,19 @@ def test_customer_phone_with_prefix_passes_to_shop_and_super_admin(monkeypatch):
         for bad_phone in ("123456789", "09876543210", "+19876543210", "abcdefghij", ""):
             assert cust1.post(
                 f"{API}/auth/email-code",
-                json={"email": "first@example.com", "name": "Harsh", "phone": bad_phone},
+                json={"accepted_legal": True, "legal_version": LEGAL_VERSION, "email": "first@example.com", "name": "Harsh", "phone": bad_phone},
             ).status_code == 422
 
         assert cust1.post(
             f"{API}/auth/email-code",
-            json={"email": "first@example.com", "name": "Harsh Rao", "phone": "9876543210"},
+            json={"accepted_legal": True, "legal_version": LEGAL_VERSION, "email": "first@example.com", "name": "Harsh Rao", "phone": "9876543210"},
         ).status_code == 200
         verified1 = cust1.post(
             f"{API}/auth/email-code/verify",
             json={
                 "email": "first@example.com",
+                "accepted_legal": True,
+                "legal_version": LEGAL_VERSION,
                 "code": inbox["first@example.com"],
                 "name": "Harsh Rao",
                 "phone": "9876543210",
@@ -46,12 +49,14 @@ def test_customer_phone_with_prefix_passes_to_shop_and_super_admin(monkeypatch):
         # Another customer email can enter the same unverified phone number without error.
         assert cust2.post(
             f"{API}/auth/email-code",
-            json={"email": "second@example.com", "name": "Second Guest", "phone": "+91 98765 43210"},
+            json={"accepted_legal": True, "legal_version": LEGAL_VERSION, "email": "second@example.com", "name": "Second Guest", "phone": "+91 98765 43210"},
         ).status_code == 200
         verified2 = cust2.post(
             f"{API}/auth/email-code/verify",
             json={
                 "email": "second@example.com",
+                "accepted_legal": True,
+                "legal_version": LEGAL_VERSION,
                 "code": inbox["second@example.com"],
                 "name": "Second Guest",
                 "phone": "+91 98765 43210",

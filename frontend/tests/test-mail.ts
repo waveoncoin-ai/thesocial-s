@@ -2,6 +2,7 @@ import { expect, type APIRequestContext } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { legalPayload } from "../lib/legal";
 
 export async function readEmailCode(email: string) {
   const mailbox = process.env.PLAYWRIGHT_MAIL_DIR;
@@ -29,11 +30,11 @@ export async function signInCustomer(
   phone = "9876543210",
 ) {
   const path = "/api/v1/auth/email-code";
-  const issued = await request.post(path, { data: { email, name, phone } });
+  const issued = await request.post(path, { data: { email, name, phone, ...legalPayload(true) } });
   expect(issued.ok()).toBeTruthy();
   expect(await issued.json()).toEqual({ expires_in: 300 });
   const verified = await request.post(`${path}/verify`, {
-    data: { email, code: await readEmailCode(email), name, phone },
+    data: { email, code: await readEmailCode(email), name, phone, ...legalPayload(true) },
   });
   expect(verified.ok()).toBeTruthy();
 }

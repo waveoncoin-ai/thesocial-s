@@ -25,7 +25,7 @@ type ShopCartSummary = Pick<CartGroup, "count" | "total" | "ready">;
 type CartResponse = Omit<Cart, "groups"> & {
   groups: (Omit<CartGroup, keyof ShopCartSummary> & Partial<ShopCartSummary>)[];
 };
-export type User = { id?: string; role: "customer" | "shop_admin" | "super_admin"; name?: string | null; email: string | null; phone: string | null; shop_id: string | null; password_change_required?: boolean };
+export type User = { id?: string; role: "customer" | "shop_admin" | "super_admin"; name?: string | null; email: string | null; phone: string | null; shop_id: string | null; password_change_required?: boolean; legal_version?: string | null; legal_accepted_at?: string | null };
 export type Status = "received" | "accepted" | "ready" | "completed";
 export type ShopOrder = { id: string; order_id: string; order_number?: number | null; business_date?: string | null; shop_id: string; shop_name: string; stall: string; status: Status; items: Line[]; subtotal: number; discount: number; updated_at: string;
   payment_status: "pending" | "confirmed" | "not_required";

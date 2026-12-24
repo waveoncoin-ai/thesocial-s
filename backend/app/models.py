@@ -105,6 +105,8 @@ class User(Base):
     password_change_required: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     shop_id: Mapped[str | None] = mapped_column(ForeignKey("shops.id"), index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    legal_version: Mapped[str | None] = mapped_column(String(32))
+    legal_accepted_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class UserSession(Base):

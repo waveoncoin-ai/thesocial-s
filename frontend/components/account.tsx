@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownToLine, ChevronRight, CircleUserRound, LogOut } from "lucide-react";
+import { ArrowDownToLine, ChevronRight, CircleUserRound, FileText, LogOut } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, formatIndianPhone } from "@/lib/api";
@@ -10,6 +10,7 @@ import { setSessionUser, useUser } from "@/lib/queries";
 import { roleHomePath } from "@/lib/staff-routes";
 import { PageTitle, Pending, Problem } from "./shared";
 import { Button } from "./ui/button";
+import { LegalConsentPanel } from "./legal";
 
 const identityLabels = {
   customer: "Customer",
@@ -69,6 +70,10 @@ export function AccountSettings() {
   return <div className="account-screen stack">
     <PageTitle title="Account settings" back={backHref} />
     {profile}
+    {identity?.role === "customer" && <LegalConsentPanel user={identity} />}
+    <section className="surface account-links" aria-label="Policies and support">
+      <Link href="/legal"><FileText size={18} aria-hidden="true" /> Legal & policies <ChevronRight size={16} aria-hidden="true" /></Link>
+    </section>
     {!installed && <section className="surface account-links" aria-label="Account shortcuts">
       <button
         type="button"

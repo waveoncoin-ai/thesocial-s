@@ -42,6 +42,7 @@ test("mobile navbar opens account settings and returns there after sign-in", asy
   await page.getByRole("textbox", { name: "Full Name" }).fill("Account Tester");
   await page.getByRole("textbox", { name: "Phone number" }).fill("9876543210");
   await page.getByRole("textbox", { name: "Email address" }).fill("account@example.com");
+  await page.getByRole("checkbox", { name: /I agree to the Terms/ }).check();
   await page.getByRole("button", { name: "Send verification code" }).click();
   await page.getByRole("textbox", { name: "Verification code" }).fill(await readEmailCode("account@example.com"));
   await page.getByRole("button", { name: "Verify and continue" }).click();

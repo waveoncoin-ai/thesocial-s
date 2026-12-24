@@ -38,6 +38,7 @@ def run() -> None:
 
     from app import api
     from app.db import database, engine, uses_supabase_transaction_pooler
+    from app.legal import record_legal_acceptance
     from app.main import app
     from app.models import Base, User
     from app.security import sign_in
@@ -67,6 +68,7 @@ def run() -> None:
                 user = User(role="customer", email=f"load-{uuid4().hex}@example.com")
                 db.add(user)
                 db.flush()
+                record_legal_acceptance(db, user)
             else:
                 email = "ember-pizza@tiffinlane.test" if role == "vendor" else "super@tiffinlane.test"
                 user = db.scalar(select(User).where(User.email == email))

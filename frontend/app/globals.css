@@ -803,3 +803,26 @@ svg { flex-shrink:0; }
 .order-card-skeleton > span:first-child { width:47px; height:47px; }
 .order-card-skeleton > span:nth-child(2) { width:80%; height:38px; }
 .order-card-skeleton > span:last-child { width:46px; height:24px; }
+
+/* Public policies: use the same theme tokens as the ordering experience. */
+.legal-footer { display:grid; gap:10px; padding:18px 8px 6px; border-top:1px solid var(--border); text-align:center; color:var(--soft); font-size:12px; }
+.legal-footer nav { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:4px 15px; }
+.legal-footer a { display:inline-flex; align-items:center; min-height:32px; text-decoration:underline; text-underline-offset:3px; }
+.legal-footer small { font-size:11px; }
+.legal-screen { width:100%; max-width:780px; margin-inline:auto; }
+.legal-document { padding:clamp(18px,4vw,32px); display:grid; gap:20px; overflow-wrap:anywhere; }
+.legal-document .legal-version { font-size:12px; color:var(--soft); font-weight:600; }
+.legal-document section { display:grid; gap:9px; padding-top:17px; border-top:1px solid var(--border); }
+.legal-document h2 { font-size:clamp(17px,3vw,21px); line-height:1.3; }
+.legal-document p, .legal-document li { font-size:14px; line-height:1.75; color:var(--foreground); }
+.legal-document ul { list-style:disc; display:grid; gap:6px; padding-inline-start:21px; }
+.legal-document a, .legal-consent a { color:var(--foreground); font-weight:700; text-decoration:underline; text-underline-offset:3px; }
+.legal-contact-details { display:grid; gap:12px; }
+.legal-contact-details > div { display:grid; gap:4px; padding:11px 12px; background:var(--tint); border-radius:12px; }
+.legal-contact-details dt { font-size:12px; font-weight:700; color:var(--soft); }
+.legal-contact-details dd { font-size:14px; margin:0; }
+.legal-consent { display:flex; align-items:flex-start; gap:11px; padding:12px 13px; border:1px solid var(--border); border-radius:15px; color:var(--foreground); background:var(--card); font-size:13px; line-height:1.55; }
+.legal-consent input[type="checkbox"] { flex:0 0 20px; width:20px; height:20px; min-height:20px; margin:3px 0 0; appearance:auto; accent-color:var(--primary); cursor:pointer; }
+.legal-consent label { cursor:pointer; }
+.legal-consent small { display:block; margin-top:6px; font-size:12px; color:var(--soft); }
+.legal-accept-panel { padding:18px; }

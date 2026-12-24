@@ -9,6 +9,7 @@ import { usePwaInstall } from "@/lib/pwa";
 import { themeWallpaper } from "@/lib/festival-wallpapers";
 import { isStaffRole, roleHomePath, type StaffRole } from "@/lib/staff-routes";
 import { navigateStorefront, storefrontNavigation } from "@/lib/storefront-navigation";
+import { legalPath } from "@/lib/legal";
 import { useCart, useOrderHistory, useStorefront, useUser } from "@/lib/queries";
 import { AccountMenu } from "./account-menu";
 import { AccountSettings } from "./account";
@@ -18,6 +19,7 @@ import { GlassToaster } from "./liquid-glass/glass-toast";
 import { useLiquidRefraction } from "./liquid-glass/refraction-glass";
 import { CartScreen, Checkout, CustomerLogin, Orders } from "./ordering";
 import { OrderNotifications } from "./order-notifications";
+import { LegalFooter, LegalScreen } from "./legal";
 import { RealtimeProvider } from "./realtime-provider";
 import { Brand, Empty, FoodCourtLoading, Problem, screenTheme } from "./shared";
 
@@ -78,8 +80,10 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
   const hasCartRail = !hideCustomerNav && cart.preview?.groups.some(group => path === `/shops/${group.shop.id}`);
   const isFocused = path === "/checkout" || path === "/login" || hideCustomerNav;
   const parts = path.split("/").filter(Boolean);
+  const policyPath = legalPath(path);
   let screen;
-  if (path === "/account") screen = <AccountSettings />;
+  if (policyPath) screen = <LegalScreen path={policyPath} />;
+  else if (path === "/account") screen = <AccountSettings />;
   else if (staffRole) screen = <Admin key={path} role={staffRole} storefront={store.data} />;
   else if (path === "/login") screen = <Suspense fallback={null}><SearchParamsRoute kind="login" /></Suspense>;
   else if (path === "/cart") screen = <Suspense fallback={null}><SearchParamsRoute kind="cart" /></Suspense>;
@@ -117,6 +121,7 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
     </header>
     <main id="main" className={`main-wrap ${hasCartRail ? "with-cart-rail" : ""} ${isFocused ? "focused" : ""}`}>
       {screen}
+      {!isAdmin && <LegalFooter />}
     </main>
     {!hideCustomerNav && !isFocused && <BottomGlassNav path={path} cartCount={cart.preview?.count ?? 0} />}
     <GlassToaster title="Notifications" side="top" align="end" gather={false} className="glass-toaster-root" />

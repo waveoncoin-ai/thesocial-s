@@ -189,6 +189,7 @@ test("guest orders from two kitchens and follows shop updates", async ({ page, b
   await page.getByRole("textbox", { name: "Full Name" }).fill("Ordering Customer");
   await page.getByRole("textbox", { name: "Phone number" }).fill("9876543210");
   await page.getByRole("textbox", { name: "Email address" }).fill("ordering@example.com");
+  await page.getByRole("checkbox", { name: /I agree to the Terms/ }).check();
   await page.getByRole("button", { name: "Send verification code" }).click();
   await page.getByRole("textbox", { name: "Verification code" }).fill(await readEmailCode("ordering@example.com"));
   await page.getByRole("button", { name: "Verify and continue" }).click();

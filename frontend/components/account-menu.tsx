@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownToLine, Ellipsis, LayoutDashboard, ReceiptText, Settings, Tag } from "lucide-react";
+import { ArrowDownToLine, Ellipsis, FileText, LayoutDashboard, ReceiptText, Settings, Tag } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   GlassMenu,
@@ -44,6 +44,9 @@ export function AccountMenu() {
             <ReceiptText aria-hidden="true" /> My orders
           </GlassMenuItem>
         )}
+        <GlassMenuItem onSelect={() => router.push("/legal")}>
+          <FileText aria-hidden="true" /> Legal &amp; policies
+        </GlassMenuItem>
         {canInstall && (
           <GlassMenuItem onSelect={() => void promptInstall()}>
             <ArrowDownToLine aria-hidden="true" /> Install app

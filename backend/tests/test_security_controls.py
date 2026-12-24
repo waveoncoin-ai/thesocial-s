@@ -17,17 +17,19 @@ from app.db import SessionLocal
 from app.dish_photos import dish_photo
 from app.email_delivery import EmailDeliveryError
 from app.main import app
+from app.legal import LEGAL_VERSION
 from app.models import EmailOtp, LoginLimit, User, UserSession, utcnow
 
 API = "/api/v1"
+LEGAL = {"accepted_legal": True, "legal_version": LEGAL_VERSION}
 SHOP_LOGIN = {"email": "ember-pizza@tiffinlane.test", "password": "test-shop-pass"}
 
 
 def sign_in_customer(client, email, email_outbox):
-    issued = client.post(f"{API}/auth/email-code", json={"email": email})
+    issued = client.post(f"{API}/auth/email-code", json=LEGAL | {"email": email})
     assert issued.status_code == 200
     verified = client.post(
-        f"{API}/auth/email-code/verify", json={"email": email, "code": email_outbox[email]}
+        f"{API}/auth/email-code/verify", json=LEGAL | {"email": email, "code": email_outbox[email]}
     )
     assert verified.status_code == 200
     assert verified.json()["role"] == "customer"
@@ -192,10 +194,10 @@ def test_otp_cannot_be_used_after_expiry_limit_or_consumption(state, email_outbo
     email = "expiry@example.com"
     endpoint = f"{API}/auth/email-code"
     with TestClient(app, base_url="https://testserver") as client:
-        response = client.post(endpoint, json={"email": email})
+        response = client.post(endpoint, json=LEGAL | {"email": email})
         assert response.status_code == 200
-        assert client.post(endpoint, json={"email": email}).status_code == 429
-        payload = {"email": email, "code": email_outbox[email]}
+        assert client.post(endpoint, json=LEGAL | {"email": email}).status_code == 429
+        payload = LEGAL | {"email": email, "code": email_outbox[email]}
 
         if state == "used":
             assert client.post(f"{endpoint}/verify", json=payload).status_code == 200
@@ -215,12 +217,12 @@ def test_otp_cannot_be_used_after_expiry_limit_or_consumption(state, email_outbo
     [
         (f"admin-email:{SHOP_LOGIN['email']}", 8, "/auth/admin", SHOP_LOGIN, 200),
         ("admin-ip:127.0.0.1", 15, "/auth/admin", SHOP_LOGIN, 200),
-        ("email-code-ip:127.0.0.1", 60, "/auth/email-code", {"email": "throttled@example.com"}, 200),
+        ("email-code-ip:127.0.0.1", 60, "/auth/email-code", LEGAL | {"email": "throttled@example.com"}, 200),
         (
             "email-code-verify-ip:127.0.0.1",
             120,
             "/auth/email-code/verify",
-            {"email": "throttled@example.com", "code": "123456"},
+            LEGAL | {"email": "throttled@example.com", "code": "123456"},
             401,
         ),
     ],
@@ -337,7 +339,7 @@ def test_email_code_recovers_from_delivery_failure_and_is_single_use(customer, m
         assert client.get(f"{API}/auth/me").status_code == 401
 
         email = "delivery@example.com"
-        data = {"email": " Delivery@example.com "}
+        data = LEGAL | {"email": " Delivery@example.com "}
         path = f"{API}/auth/email-code"
         assert client.post(path, json=data).status_code == 503
         monkeypatch.setattr(api, "send_login_code", send)
@@ -345,7 +347,7 @@ def test_email_code_recovers_from_delivery_failure_and_is_single_use(customer, m
         assert issued.status_code == 200
         assert issued.json() == {"expires_in": 300}
         assert client.post(path, json=data).status_code == 429
-        code = {"email": email, "code": delivered[email]}
+        code = LEGAL | {"email": email, "code": delivered[email]}
         signed_in = client.post(f"{path}/verify", json=code)
         assert signed_in.status_code == 200
         assert signed_in.json()["email"] == email
@@ -364,8 +366,8 @@ def test_email_verification_cannot_open_a_staff_account(monkeypatch):
         db.commit()
     with TestClient(app, base_url="https://testserver") as client:
         path = f"{API}/auth/email-code"
-        assert client.post(path, json={"email": email}).status_code == 200
-        response = client.post(f"{path}/verify", json={"email": email, "code": received[email]})
+        assert client.post(path, json=LEGAL | {"email": email}).status_code == 200
+        response = client.post(f"{path}/verify", json=LEGAL | {"email": email, "code": received[email]})
         assert response.status_code == 403
         assert client.get(f"{API}/auth/me").status_code == 401
 
@@ -373,7 +375,7 @@ def test_email_verification_cannot_open_a_staff_account(monkeypatch):
 def test_email_codes_require_a_deliverable_address():
     with TestClient(app, base_url="https://testserver") as client:
         path = f"{API}/auth/email-code"
-        assert client.post(path, json={"email": "customer@example.test"}).status_code == 422
+        assert client.post(path, json=LEGAL | {"email": "customer@example.test"}).status_code == 422
         assert client.post(
-            f"{path}/verify", json={"email": "customer@example.test", "code": "123456"}
+            f"{path}/verify", json=LEGAL | {"email": "customer@example.test", "code": "123456"}
         ).status_code == 422
