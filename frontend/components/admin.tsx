@@ -8,7 +8,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { ApiError, api, legacyPrepFields, rupees, type Branding, type Craving, type Dashboard, type Shop, type Storefront, type User } from "@/lib/api";
 import { photoFormats, usePhotoDraft } from "@/lib/photo-draft";
 import { setSessionUser, useUser } from "@/lib/queries";
-import type { StaffRole } from "@/lib/staff-routes";
+import { staffRoutes, type StaffRole } from "@/lib/staff-routes";
 import { AdminAnalytics } from "./admin-analytics";
 import { Appearance } from "./appearance";
 import { useCartClient } from "./cart-provider";
@@ -80,7 +80,7 @@ export function Admin({ role, storefront }: { role: StaffRole; storefront?: Stor
     mutationFn: () => api("/auth/logout", "POST"),
     onSuccess: async () => {
       await setSessionUser(client, null);
-      router.replace("/");
+      router.replace(staffRoutes[role]);
     },
   });
   if (user.isPending) return <Pending />;

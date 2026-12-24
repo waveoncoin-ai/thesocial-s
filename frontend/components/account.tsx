@@ -3,11 +3,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownToLine, ChevronRight, CircleUserRound, FileText, LogOut } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, formatIndianPhone } from "@/lib/api";
 import { usePwaInstall } from "@/lib/pwa";
 import { setSessionUser, useUser } from "@/lib/queries";
-import { roleHomePath } from "@/lib/staff-routes";
+import { isStaffRole, roleHomePath, staffRoutes } from "@/lib/staff-routes";
 import { PageTitle, Pending, Problem } from "./shared";
 import { Button } from "./ui/button";
 import { LegalConsentPanel } from "./legal";
@@ -21,17 +22,21 @@ const identityLabels = {
 export function AccountSettings() {
   const user = useUser();
   const client = useQueryClient();
+  const router = useRouter();
   const { installed, canInstall, promptInstall } = usePwaInstall();
   const [installHelp, setInstallHelp] = useState(false);
   const [fullName, setFullName] = useState("");
   const logout = useMutation({
-    mutationFn: () => api("/auth/logout", "POST"),
-    onSuccess: async () => {
+    mutationFn: (role?: string | null) => api("/auth/logout", "POST").then(() => role),
+    onSuccess: async (role) => {
       try {
         localStorage.removeItem("tiffin-customer-name");
         localStorage.removeItem("tiffin-customer-phone");
       } catch { /* Ignore storage restrictions. */ }
       await setSessionUser(client, null);
+      if (isStaffRole(role)) {
+        router.replace(staffRoutes[role]);
+      }
     },
   });
 
@@ -54,7 +59,7 @@ export function AccountSettings() {
         <p>{[formatIndianPhone(identity.phone), identity.email].filter(Boolean).join(" · ")}</p>
       </div>
     </div>
-    <Button variant="outline" onClick={() => logout.mutate()} disabled={logout.isPending}>
+    <Button variant="outline" onClick={() => logout.mutate(identity?.role)} disabled={logout.isPending}>
       <LogOut size={17} aria-hidden="true" /> {logout.isPending ? "Signing out…" : "Sign out"}
     </Button>
     {logout.error && <Problem message={logout.error.message} />}
