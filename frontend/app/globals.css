@@ -805,10 +805,6 @@ svg { flex-shrink:0; }
 .order-card-skeleton > span:last-child { width:46px; height:24px; }
 
 /* Public policies: use the same theme tokens as the ordering experience. */
-.legal-footer { display:grid; gap:10px; padding:18px 8px 6px; border-top:1px solid var(--border); text-align:center; color:var(--soft); font-size:12px; }
-.legal-footer nav { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:4px 15px; }
-.legal-footer a { display:inline-flex; align-items:center; min-height:32px; text-decoration:underline; text-underline-offset:3px; }
-.legal-footer small { font-size:11px; }
 .legal-screen { width:100%; max-width:780px; margin-inline:auto; }
 .legal-document { padding:clamp(18px,4vw,32px); display:grid; gap:20px; overflow-wrap:anywhere; }
 .legal-document .legal-version { font-size:12px; color:var(--soft); font-weight:600; }

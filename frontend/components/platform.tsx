@@ -19,7 +19,7 @@ import { GlassToaster } from "./liquid-glass/glass-toast";
 import { useLiquidRefraction } from "./liquid-glass/refraction-glass";
 import { CartScreen, Checkout, CustomerLogin, Orders } from "./ordering";
 import { OrderNotifications } from "./order-notifications";
-import { LegalFooter, LegalScreen } from "./legal";
+import { LegalScreen } from "./legal";
 import { RealtimeProvider } from "./realtime-provider";
 import { Brand, Empty, FoodCourtLoading, Problem, screenTheme } from "./shared";
 
@@ -121,7 +121,6 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
     </header>
     <main id="main" className={`main-wrap ${hasCartRail ? "with-cart-rail" : ""} ${isFocused ? "focused" : ""}`}>
       {screen}
-      {!isAdmin && <LegalFooter />}
     </main>
     {!hideCustomerNav && !isFocused && <BottomGlassNav path={path} cartCount={cart.preview?.count ?? 0} />}
     <GlassToaster title="Notifications" side="top" align="end" gather={false} className="glass-toaster-root" />

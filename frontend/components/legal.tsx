@@ -15,13 +15,6 @@ function PolicyLink({ href, children, separate = false }: { href: string; childr
     onNavigate={separate ? undefined : event => navigateStorefront(event, href)}>{children}</Link>;
 }
 
-export function LegalFooter() {
-  return <footer className="legal-footer" aria-label="Legal and support">
-    <nav aria-label="Policies">{legalPages.map(page => <PolicyLink key={page.href} href={page.href}>{page.title}</PolicyLink>)}</nav>
-    <small>The Social&apos;s · Food court ordering</small>
-  </footer>;
-}
-
 export function LegalCheckbox({ checked, onChange, disabled = false }: { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) {
   const id = useId();
   return <div className="legal-consent">
