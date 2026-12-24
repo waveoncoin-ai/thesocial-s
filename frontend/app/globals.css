@@ -620,8 +620,10 @@ svg { flex-shrink:0; }
 .colour-field input[type="color"] { width:44px; }
 .phone-preview { --soft:color-mix(in srgb,var(--foreground) 73%,var(--background)); width:min(100%,390px); margin:auto; padding:9px; display:grid; gap:8px; border:1px solid var(--border); border-radius:18px; background:var(--background); color:var(--foreground); }
 .phone-preview[data-font="serif"] { font-family:var(--display); }
+.upi-saved-banner { display:flex; align-items:center; gap:8px; padding:10px 12px; border-radius:12px; border:1px solid #b5dfc0; background:#e8f6ec; color:#16542b; font-size:13px; font-weight:720; overflow-wrap:anywhere; }
+.upi-saved-banner svg { flex:none; }
 .app-shell[data-festival-wallpaper], .phone-preview[data-festival-wallpaper] {
-  --wallpaper-wash:color-mix(in srgb,var(--background) 25%,transparent);
+  --wallpaper-wash:color-mix(in srgb,var(--background) 60%,transparent);
   background-color:var(--background);
   background-image:linear-gradient(var(--wallpaper-wash),var(--wallpaper-wash)), var(--festival-wallpaper);
   background-blend-mode:normal,multiply;

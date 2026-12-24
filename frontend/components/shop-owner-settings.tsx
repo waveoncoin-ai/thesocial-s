@@ -1,11 +1,12 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, CreditCard, Image, KeyRound, Pencil, Plus, Tag, Trash2, Utensils } from "lucide-react";
+import { CheckCircle2, ChevronDown, CreditCard, Image, KeyRound, Pencil, Plus, Tag, Trash2, Utensils } from "lucide-react";
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { api, legacyPrepFields, rupees, type AdminShop, type Shop, type ShopOffer } from "@/lib/api";
 import { photoFormats, usePhotoDraft } from "@/lib/photo-draft";
 import { useCartClient } from "./cart-provider";
+import { toast } from "./liquid-glass/glass-toast";
 import { EditorSheet, FoodPhoto, Problem } from "./shared";
 import { Button } from "./ui/button";
 
@@ -142,14 +143,23 @@ function ShopProfile({ shop, refresh }: { shop: AdminShop; refresh: Refresh }) {
 
 function ShopPayments({ shop, refresh }: { shop: Shop; refresh: Refresh }) {
   const password = useRef<HTMLInputElement>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const save = useMutation({
     gcTime: 0,
-    mutationFn: (data: FormData) => api(`/admin/shops/${shop.id}/upi-settings`, "PUT", {
+    mutationFn: (data: FormData) => api<{ upi_id: string | null; upi_mcc: string | null }>(`/admin/shops/${shop.id}/upi-settings`, "PUT", {
       upi_id: String(data.get("upi_id") ?? "").trim() || null,
       upi_mcc: String(data.get("upi_mcc") ?? "").trim() || null,
       current_password: String(data.get("current_password") ?? ""),
     }),
-    onSuccess: refresh,
+    onMutate: () => setNotice(null),
+    onSuccess: async result => {
+      await refresh();
+      const message = result.upi_id
+        ? `UPI ID added successfully: ${result.upi_id}`
+        : "UPI ID removed successfully.";
+      setNotice(message);
+      toast.success(message, { duration: 4000 });
+    },
   });
   return <SettingsPanel icon={CreditCard} title="UPI payment settings" detail={shop.upi_enabled ? "Set up" : "Setup needed"}>
     <form className="stack" onSubmit={event => {
@@ -167,8 +177,13 @@ function ShopPayments({ shop, refresh }: { shop: Shop; refresh: Refresh }) {
       </fieldset>
       <p>Use your shop’s merchant UPI ID. This setting applies to new orders. Clear the ID to turn off UPI for new orders.</p>
       {save.error && <Problem message={save.error.message} />}
-      {save.isSuccess && <p role="status">UPI settings saved.</p>}
-      <Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save UPI settings"}</Button>
+      {notice && (
+        <div className="upi-saved-banner" role="status">
+          <CheckCircle2 size={17} aria-hidden="true" />
+          <span>{notice}</span>
+        </div>
+      )}
+      <Button type="submit" disabled={save.isPending}>{save.isPending ? "Verifying…" : "Save UPI settings"}</Button>
     </form>
   </SettingsPanel>;
 }

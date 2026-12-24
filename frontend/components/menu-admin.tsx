@@ -114,7 +114,6 @@ function DishEditor({ shop, dish, categories, close, saved }: {
     mutationFn: async (form: FormData) => {
       const fields = {
         name: String(form.get("name")).trim(),
-        description: String(form.get("description")).trim(),
         category: String(form.get("category")).trim(),
         price: Math.round(Number(form.get("price")) * 100),
         available: form.has("available"),
@@ -143,7 +142,6 @@ function DishEditor({ shop, dish, categories, close, saved }: {
     <form onSubmit={submit}>
       <fieldset className="stack" disabled={save.isPending}>
         <label className="form-field">Dish name<input name="name" required maxLength={100} defaultValue={dish?.name} /></label>
-        <label className="form-field">Description<textarea name="description" required rows={3} maxLength={600} defaultValue={dish?.description} /></label>
         <div className="dish-fields">
           <label className="form-field">Price (₹)<input name="price" required type="number" inputMode="decimal" min="0" max="10000" step="0.01" defaultValue={dish ? (dish.price / 100).toFixed(2) : ""} /></label>
           <label className="form-field">Category<input name="category" required maxLength={50} list="dish-categories" defaultValue={dish?.category} placeholder="e.g. Sides" /></label>

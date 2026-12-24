@@ -80,7 +80,7 @@ class UpiSettings(BaseModel):
 
 DishName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 DishDescription = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)
+    str, StringConstraints(strip_whitespace=True, max_length=600)
 ]
 DishCategory = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
 DishPrice = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
@@ -89,7 +89,7 @@ DishPhoto = Annotated[str, Field(min_length=1, max_length=MAX_PHOTO_BASE64)]
 
 class ProductInput(BaseModel):
     name: DishName
-    description: DishDescription
+    description: DishDescription = ""
     category: DishCategory
     price: DishPrice
     vegetarian: bool = True  # Compatibility with older clients; always vegetarian.
