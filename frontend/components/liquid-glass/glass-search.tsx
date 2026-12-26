@@ -292,7 +292,10 @@ export function GlassSearch({
     const abort = new AbortController()
     let live = true
     setWaiting(asked.length)
-    for (const l of asked) {
+    setRemote({})
+    // Local suggestions stay synchronous. Only remote lookups wait for a pause.
+    const timer = setTimeout(() => {
+      for (const l of asked) {
       Promise.resolve()
         .then(() => l.search!(query, abort.signal))
         .then(
@@ -300,8 +303,10 @@ export function GlassSearch({
           () => {},
         )
         .finally(() => live && setWaiting((n) => n - 1))
-    }
+      }
+    }, 220)
     return () => {
+      clearTimeout(timer)
       live = false
       abort.abort()
       setWaiting(0)

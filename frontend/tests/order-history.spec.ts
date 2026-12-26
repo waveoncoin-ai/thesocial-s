@@ -93,3 +93,34 @@ test("clicking any order opens tracking from history while detail is blocked", a
     await expect(page.getByRole("heading", { name: "Track your order" })).toBeVisible();
   } finally { gate.resolve(); }
 });
+
+test("older orders append on demand and stop at the end", async ({ page }) => {
+  await signInCustomer(page.context().request, "history-pages@example.com");
+  const orders = Array.from({ length: 51 }, (_, index) => ({
+    id: String(index + 1).padStart(32, "0"), total: 100, shops: [],
+    created_at: new Date().toISOString(), order_number: 51 - index,
+  }));
+  await page.route("**/api/v1/auth/me?include_orders=true", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), orders: orders.slice(0, 50) } });
+  });
+  await page.route("**/api/v1/orders", route => route.fulfill({ json: orders.slice(0, 50) }));
+  await page.route("**/api/v1/orders?size=20&before=*", async route => {
+    expect(new URL(route.request().url()).searchParams.get("before")).toEqual(orders[49].id);
+    await route.fulfill({ json: orders.slice(50) });
+  });
+  await page.goto("/orders");
+  const cards = page.locator("a.order-card");
+  await expect(cards.first()).toContainText("#051");
+  await expect.poll(() => cards.count()).toBeLessThan(50);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(cards.last()).toContainText("#002");
+  await expect(cards.first()).not.toContainText("#051");
+  await page.getByRole("button", { name: "Load older orders" }).click();
+  await expect(cards.last()).toContainText("#001");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(cards.first()).toContainText("#051");
+  await page.getByRole("button", {name:"Show all 51 at once"}).click();
+  await expect(cards).toHaveCount(51);
+  await expect(page.getByRole("button", { name: "Load older orders" })).toHaveCount(0);
+});

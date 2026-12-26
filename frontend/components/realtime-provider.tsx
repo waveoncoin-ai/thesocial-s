@@ -27,6 +27,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const user = useUser();
   const [connected, setConnected] = useState(false);
   const cartRefresh = useRef(false);
+  const firstHandshake = useRef(true);
   const identity = user.data ? `${user.data.role}:${user.data.email}:${user.data.phone}:${user.data.shop_id}:${user.data.password_change_required}` : "guest";
   const authenticated = !!user.data && !user.data.password_change_required;
   const busy = () => !!cartClient.getQueryData<unknown[]>(["cart-pending-adds"])?.length
@@ -41,6 +42,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (user.isPending || !("WebSocket" in window)) return;
+    const started = performance.now();
     let stopped = false;
     let socket: WebSocket | undefined;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -112,9 +114,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
             const kind = JSON.parse(event.data).type;
             if (kind === "ready") {
               ready = true;
+              // A quick first handshake already overlaps the initial HTTP reads.
+              // Always catch up after a delay, reconnect or identity change.
+              if (!firstHandshake.current || retries || performance.now() - started > 2000) queue("resync");
+              firstHandshake.current = false;
               retries = 0;
               setConnected(true);
-              queue("resync"); // Covers changes missed before connecting/reconnecting.
             } else if (["catalog", "order", "inbox", "resync"].includes(kind)) queue(kind);
           } catch { /* Ignore malformed/unrecognized messages. */ }
         };

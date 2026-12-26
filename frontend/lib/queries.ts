@@ -191,10 +191,11 @@ export async function fetchDirectory(client: QueryClient, signal?: AbortSignal):
   return result;
 }
 
-export function useDirectory() {
+export function useDirectory(enabled = true) {
   const client = useQueryClient();
   return useQuery({
     queryKey: ["directory"],
+    enabled,
     queryFn: ({ signal }) => fetchDirectory(client, signal),
     staleTime: 60_000,
     gcTime: 15 * 60_000,

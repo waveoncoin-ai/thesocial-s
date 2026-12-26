@@ -47,6 +47,10 @@ def test_history_bootstraps_private_orders_in_two_queries(customer):
     assert all(len(order["shops"]) == 2 for order in bootstrap["orders"])
     assert hidden_id not in [order["id"] for order in bootstrap["orders"]]
     assert customer.get("/api/v1/orders").json() == bootstrap["orders"]
+    older = customer.get("/api/v1/orders", params={"before": expected[2], "size": 20}).json()
+    assert [row["id"] for row in older] == expected[1::-1]
+    assert customer.get("/api/v1/orders", params={"before": hidden_id}).json() == []
+    assert customer.get("/api/v1/orders?size=51").status_code == 422
     assert "orders" not in customer.get("/api/v1/auth/me").json()
     assert response.headers["cache-control"] == "no-store"
 

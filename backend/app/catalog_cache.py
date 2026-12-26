@@ -6,6 +6,8 @@ from time import monotonic
 from fastapi.encoders import jsonable_encoder
 from starlette.responses import JSONResponse, Response
 
+from . import preview_ops
+
 CATALOG_TTL = 300.0
 CATALOG_SOFT_TTL = 30.0
 MAX_CATALOG_ENTRIES = 256
@@ -97,6 +99,9 @@ def catalog_response(
     soft_ttl: float | None = None,
     refresh: Callable[[], dict] | None = None,
 ) -> Response:
+    if preview_ops.cache is not None:
+        payload = preview_ops.shared_payload(key, lambda: JSONResponse(jsonable_encoder(load())).body)
+        return preview_ops.public_response(payload)
     hard_seconds = CATALOG_TTL if ttl is None else max(1.0, ttl)
     soft_seconds = min(
         hard_seconds,
@@ -111,7 +116,7 @@ def catalog_response(
                 kwargs={"hard_ttl": hard_seconds, "soft_ttl": soft_seconds},
                 daemon=True,
             ).start()
-        return Response(payload, media_type="application/json")
+        return preview_ops.public_response(payload)
 
     with _load_locks[hash(key) % len(_load_locks)]:
         payload, _ = _read_catalog(key)
@@ -120,7 +125,7 @@ def catalog_response(
                 generation = _generation
             payload = JSONResponse(jsonable_encoder(load())).body
             _store_catalog_bytes(key, payload, generation=generation, hard_ttl=hard_seconds, soft_ttl=soft_seconds)
-    return Response(payload, media_type="application/json")
+    return preview_ops.public_response(payload)
 
 
 def _read_photo(key: str) -> bytes | None:

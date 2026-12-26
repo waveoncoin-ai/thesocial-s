@@ -1,7 +1,7 @@
 "use client";
 
 import { Field, FieldLabel } from "@ui-sdk/react/field";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Banknote, CheckCircle2, ChevronDown, Mail, MapPin, Minus, Phone, Plus, ReceiptText, ShoppingBag, Smartphone, User as UserIcon } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
@@ -9,6 +9,7 @@ import { api, ApiError, formatIndianPhone, indianDigits, orderReference, orderPl
 import { customerOrderScope, orderDetailKey, orderHistoryKey, setSessionUser, useCart, useOrderHistory, useUpdateCartQuantity, useUser } from "@/lib/queries";
 import { navigateStorefront } from "@/lib/storefront-navigation";
 import { LEGAL_VERSION, legalPayload } from "@/lib/legal";
+import { WindowedList } from "./windowed-list";
 import { LegalCheckbox, LegalConsentPanel } from "./legal";
 import { broadcastCartChange, useCartClient } from "./cart-provider";
 import { Checkbox } from "./liquid-glass/controls/Checkbox";
@@ -485,6 +486,27 @@ export function Orders({ id, paymentView = false }: { id?: string; paymentView?:
   return id ? <OrderDetails id={id} paymentView={paymentView} /> : <OrderHistory />;
 }
 
+function PagedHistory({ user, recent }: { user: User; recent: Order[] }) {
+  const before = recent[recent.length - 1].id;
+  const older = useInfiniteQuery({
+    queryKey: [...orderHistoryKey(user), "older", before],
+    initialPageParam: before,
+    queryFn: ({ pageParam, signal }) => api<Order[]>(`/orders?size=20&before=${encodeURIComponent(pageParam)}`, "GET", undefined, signal),
+    getNextPageParam: page => page.length === 20 ? page[19].id : undefined,
+    enabled: false,
+  });
+  const denied = older.error instanceof ApiError && [401, 403].includes(older.error.status);
+  return <>
+    {!denied && <WindowedList items={recent.concat(older.data?.pages.flat() ?? [])} estimate={115}>
+      {order => <OrderCard key={order.id} order={order} />}
+    </WindowedList>}
+    {older.error && <Problem message={older.error.message} retry={denied ? undefined : () => void older.fetchNextPage({ cancelRefetch: false })} />}
+    {!older.error && (!older.data || older.hasNextPage) && <Button variant="outline" disabled={older.isFetching}
+      onClick={() => void older.fetchNextPage({ cancelRefetch: false })}>{older.isFetching ? "Loading…" : "Load older orders"}</Button>}
+    {older.data && !older.hasNextPage && <p className="subtle">You’ve reached your first order.</p>}
+  </>;
+}
+
 function OrderHistory() {
   const user = useUser();
   const live = useRealtimeConnected();
@@ -498,7 +520,10 @@ function OrderHistory() {
       : user.isPending || history.isPending ? <div className="stack order-history-loading" role="status" aria-label="Loading your orders">
           {[0, 1, 2].map(index => <div key={index} className="surface order-card order-card-skeleton" aria-hidden="true"><span /><span /><span /></div>)}
         </div>
-      : history.data?.length ? <div className="stack">{history.data.map(order => <OrderCard key={order.id} order={order} />)}</div>
+      : history.data?.length ? <div className="stack">{history.data.length === 50 && user.data
+          ? <PagedHistory user={user.data} recent={history.data} />
+          : <WindowedList items={history.data} estimate={115}>{order => <OrderCard key={order.id} order={order} />}</WindowedList>}
+        </div>
       : <Empty icon={<ReceiptText />} title="No orders yet" body="Orders placed from this account will appear here." href="/shops" action="Browse shops" />}
   </>;
 }

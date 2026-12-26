@@ -4,7 +4,7 @@ import secrets
 from datetime import UTC, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_validator, model_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -807,9 +807,10 @@ def place_order(
 
 
 @api.get("/orders")
-def orders(request: Request, db: DB):
+def orders(request: Request, db: DB, before: Annotated[str | None, Query(min_length=1, max_length=32)] = None,
+           size: Annotated[int, Query(ge=1, le=50)] = 50):
     user = actor(db, request, {"customer"})
-    return customer_orders_json(db, user.id)
+    return customer_orders_json(db, user.id, before=before, size=size)
 
 
 @api.get("/orders/{order_id}")

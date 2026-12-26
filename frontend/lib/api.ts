@@ -130,18 +130,36 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export async function api<T>(path: string, method: Method = "GET", data?: object, signal?: AbortSignal): Promise<T> {
   const unavailable = () => new ApiError(0, "Could not reach the server. Try again in a moment.");
-  const response = await fetch(`/api/v1${path}`, {
-    method,
-    headers: data ? { "Content-Type": "application/json" } : undefined,
-    body: data ? JSON.stringify(data) : undefined,
-    credentials: "same-origin",
-    cache: "no-store",
-    signal,
-  }).catch(() => { throw unavailable(); });
-  const result = await response.json().catch(() => {
-    if (response.ok) throw unavailable();
-    return {};
-  });
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const timer = setTimeout(cancel, method === "GET" ? 12000 : 30000);
+  if (signal?.aborted) cancel();
+  signal?.addEventListener("abort", cancel, { once: true });
+  let response: Response;
+  let result;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method,
+      headers: data ? { "Content-Type": "application/json" } : undefined,
+      body: data ? JSON.stringify(data) : undefined,
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    result = await response.json().catch(error => {
+      if (response.ok || controller.signal.aborted) throw error;
+      return {};
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    if (controller.signal.aborted) throw new ApiError(408, method === "GET"
+      ? "The request timed out. Please refresh."
+      : "The result is unknown. Check the current status before trying again.");
+    throw unavailable();
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
+  }
   if (!response.ok) {
     const message = typeof result.detail === "string" ? result.detail
       : Array.isArray(result.detail) ? "Check the details entered and try again."

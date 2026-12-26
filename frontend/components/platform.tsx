@@ -10,7 +10,7 @@ import { themeWallpaper } from "@/lib/festival-wallpapers";
 import { isStaffRole, roleHomePath, type StaffRole } from "@/lib/staff-routes";
 import { navigateStorefront, storefrontNavigation } from "@/lib/storefront-navigation";
 import { legalPath } from "@/lib/legal";
-import { useCart, useOrderHistory, useStorefront, useUser } from "@/lib/queries";
+import { useCart, useDirectory, useOrderHistory, useStorefront, useUser } from "@/lib/queries";
 import { AccountMenu } from "./account-menu";
 import { AccountSettings } from "./account";
 import { Admin } from "./admin";
@@ -21,7 +21,7 @@ import { CartScreen, Checkout, CustomerLogin, Orders } from "./ordering";
 import { OrderNotifications } from "./order-notifications";
 import { LegalScreen } from "./legal";
 import { RealtimeProvider } from "./realtime-provider";
-import { Brand, Empty, FoodCourtLoading, Problem, screenTheme } from "./shared";
+import { Brand, Empty, FoodCourtLoading, Problem, readableInk, screenTheme } from "./shared";
 
 export function Platform({ staffRole }: { staffRole?: StaffRole }) {
   return <RealtimeProvider><Workspace staffRole={staffRole} /></RealtimeProvider>;
@@ -62,6 +62,8 @@ function SearchParamsRoute({
 function Workspace({ staffRole }: { staffRole?: StaffRole }) {
   const path = usePathname();
   const store = useStorefront();
+  // Start the directory beside branding. The screen observes this same query.
+  useDirectory(!staffRole && (path === "/" || path === "/shops"));
   const cart = useCart();
   const user = useUser();
   // Warm only authenticated customers; active history is refreshed by realtime.
@@ -103,7 +105,7 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
   const appearance = palette ? {
     ...(!isAdmin ? screenTheme(palette) : {}),
     "--notification-fill": palette.tokens.primary,
-    "--notification-ink": palette.tokens["primary-foreground"],
+    "--notification-ink": readableInk(palette.tokens.primary, palette.tokens["primary-foreground"]),
   } as CSSProperties : undefined;
   return <div className={`app-shell ${isAdmin ? "admin-shell" : ""}`} style={appearance}
     data-glass-palette=""
@@ -119,7 +121,7 @@ function Workspace({ staffRole }: { staffRole?: StaffRole }) {
         </div>
       </div>
     </header>
-    <main id="main" className={`main-wrap ${hasCartRail ? "with-cart-rail" : ""} ${isFocused ? "focused" : ""}`}>
+    <main key={path} id="main" className={`main-wrap ${hasCartRail ? "with-cart-rail" : ""} ${isFocused ? "focused" : ""}`}>
       {screen}
     </main>
     {!hideCustomerNav && !isFocused && <BottomGlassNav path={path} cartCount={cart.preview?.count ?? 0} />}

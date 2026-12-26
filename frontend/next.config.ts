@@ -37,6 +37,9 @@ const config: NextConfig = {
             : []),
         ],
       },
+      ...["/festival-palettes/:path*", "/menu-sheet.webp", "/the-socials-logo.png", "/social-alert.wav"].map(source => ({
+        source, headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
+      })),
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, must-revalidate" }] },
       ...Object.values(staffRoutes).map(source => ({
         source, headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],

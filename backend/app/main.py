@@ -14,6 +14,7 @@ from .admin import admin
 from .api import api, directory_data, storefront_data
 from .catalog_cache import invalidate_catalog, store_catalog_entry
 from .config import settings
+from .preview_ops import invalidate_shared, observe, cache
 from .db import SessionLocal
 from .notifications import router as notifications
 from .realtime import emit, realtime_relay, router as realtime
@@ -104,6 +105,10 @@ async def unavailable(_request: Request, _error: Exception):
 
 @app.middleware("http")
 async def web_safety(request: Request, call_next):
+    return await observe(request, lambda: handle_request(request, call_next))
+
+
+async def handle_request(request, call_next):
     if request.method in {"POST", "PATCH", "DELETE", "PUT"}:
         origin = request.headers.get("origin")
         allowed = settings.allowed_origins
@@ -121,6 +126,8 @@ async def web_safety(request: Request, call_next):
     if (request.method in {"POST", "PATCH", "DELETE", "PUT"} and 200 <= response.status_code < 300
         and path.startswith("/api/v1/admin/") and not path.startswith("/api/v1/admin/orders/")):
         invalidate_catalog()
+        if cache is not None:
+            await asyncio.to_thread(invalidate_shared)
         emit({"type": "catalog"})
     if 200 <= response.status_code < 300:
         change = getattr(request.state, "realtime_change", None)

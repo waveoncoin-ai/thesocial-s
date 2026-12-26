@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import date
 
 from fastapi import HTTPException, Request, Response
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from .models import Cart, Craving, Offer, Order, Product, Shop, ShopOrder, identifier
@@ -324,11 +324,16 @@ def order_json(
     }
 
 
-def customer_orders_json(db: Session, user_id: str) -> list[dict]:
-    # Limit the user's own parent orders before joining tickets. This keeps the
-    # same 50-order history and avoids a second network round trip.
-    recent = aliased(Order, select(Order).where(Order.user_id == user_id)
-                     .order_by(Order.created_at.desc(), Order.id.desc()).limit(50).subquery())
+def customer_orders_json(db: Session, user_id: str, *, before: str | None = None, size: int = 50) -> list[dict]:
+    # Page parents first so a multi-shop order is never split across pages.
+    query = select(Order).where(Order.user_id == user_id)
+    if before:
+        cursor = aliased(Order)
+        boundary = select(cursor.created_at, cursor.id).where(
+            cursor.user_id == user_id, cursor.id == before
+        ).scalar_subquery()
+        query = query.where(tuple_(Order.created_at, Order.id) < boundary)
+    recent = aliased(Order, query.order_by(Order.created_at.desc(), Order.id.desc()).limit(size).subquery())
     rows = db.execute(
         select(recent, ShopOrder)
         .outerjoin(ShopOrder, ShopOrder.order_id == recent.id)

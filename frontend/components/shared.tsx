@@ -20,7 +20,7 @@ export function ShopPhoto({ shop, className = "" }: { shop?: Shop; className?: s
   const [failed, setFailed] = useState<string>();
   const src = shop?.photo_url;
   return src && src !== failed
-    ? <img className={`food-photo shop-cover-photo ${className}`} src={src} alt="" onError={() => setFailed(src)} />
+    ? <img className={`food-photo shop-cover-photo ${className}`} src={src} width={320} height={200} loading="lazy" decoding="async" alt="" onError={() => setFailed(src)} />
     : <FoodPhoto food={shop?.photo ?? "curry"} className={className} />;
 }
 
@@ -45,10 +45,30 @@ export function FoodCourtLoading() {
   </div>;
 }
 
+// Keep the palette ink when it already has sufficient contrast.
+export function readableInk(fill: string | number, ink: string | number) {
+  function luminance(color: string | number) {
+    if (typeof color !== "string" || !/^#[a-f0-9]{6}$/i.test(color)) return null;
+    const [r, g, b] = [1, 3, 5].map(i => {
+      const c = parseInt(color.slice(i, i + 2), 16) / 255;
+      return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+    });
+    return .2126 * r + .7152 * g + .0722 * b;
+  }
+  const a = luminance(fill), b = luminance(ink);
+  if (a === null || b === null || (Math.max(a,b) + .05) / (Math.min(a,b) + .05) >= 4.5) return ink;
+  return a > .179 ? "#000000" : "#ffffff";
+}
+
 export function screenTheme(theme: Theme): CSSProperties {
   const style = Object.fromEntries(Object.entries(theme.tokens).filter(([key]) => key !== "wallpaper").map(([key, value]) => [
     `--${key}`, key === "radius" ? `${value}px` : value,
   ]));
+  for (const fill of ["primary", "secondary", "header"]) {
+    const key = fill + "-foreground";
+    style["--" + key] = readableInk(theme.tokens[fill], theme.tokens[key]);
+  }
+  style["--foreground"] = readableInk(theme.tokens.background, theme.tokens.foreground);
   const wallpaper = themeWallpaper(theme);
   if (wallpaper) {
     style["--festival-wallpaper"] = `url("${wallpaperPath(wallpaper)}")`;

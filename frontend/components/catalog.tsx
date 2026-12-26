@@ -1,6 +1,6 @@
 "use client";
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Sandwich, ChevronRight, CookingPot, CupSoda, IceCreamBowl, Layers3, Leaf, Pizza, Plus, Minus, Search as SearchIcon, Star, Store, Tag, Utensils, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -9,6 +9,7 @@ import { api, rupees, type Line, type Menu, type Offer, type Product, type Searc
 import { useAddItem, useCart, useDirectory, useShopMenu, useUpdateCartQuantity } from "@/lib/queries";
 import { navigateStorefront } from "@/lib/storefront-navigation";
 import { GlassSearch, type GlassSearchLayer } from "./liquid-glass/glass-search";
+import { WindowedList } from "./windowed-list";
 import { Empty, FoodPhoto, PageTitle, Pending, Problem, ShopPhoto } from "./shared";
 import { Button } from "./ui/button";
 import { PaletteGlassButton } from "./ui/palette-glass-button";
@@ -57,18 +58,27 @@ export function Hero({ data, preview = false }: { data: Storefront; preview?: bo
   </section>;
 }
 
+function dishSearch(text: string, category = "All") {
+  const q = text.trim();
+  const params = new URLSearchParams({ q, category: category === "All" ? "" : category });
+  return {
+    queryKey: ["search", q, category],
+    queryFn: ({ signal }: { signal: AbortSignal }) => api<Search>("/search?" + params, "GET", undefined, signal),
+    staleTime: 30_000,
+  };
+}
+
 function StorefrontSearch({ data }: { data: Storefront }) {
   const router = useRouter();
+  const client = useQueryClient();
   const layers = useMemo<GlassSearchLayer[]>(() => [
     {
       value: "dishes",
       label: "Dishes",
       icon: <Utensils />,
       search: async (query, signal) => {
-        const params = new URLSearchParams({ q: query.trim() });
-        const response = await fetch(`/api/v1/search?${params}`, { signal, credentials: "same-origin" });
-        if (!response.ok) return [];
-        const result = (await response.json()) as Search;
+        const result = await client.fetchQuery(dishSearch(query));
+        signal.throwIfAborted();
         return result.products.map(product => {
           const shop = data.shops.find(s => s.id === product.shop_id);
           return {
@@ -118,7 +128,7 @@ function StorefrontSearch({ data }: { data: Storefront }) {
           }),
         }]
       : []),
-  ], [data.shops, data.offers, data.branding.shop_label]);
+  ], [client, data.shops, data.offers, data.branding.shop_label]);
 
   return (
     <GlassSearch
@@ -200,12 +210,10 @@ export function ShopDirectory({ data }: { data: Storefront }) {
   const query = params.get("q") ?? "";
   const category = params.get("category") ?? "All";
   const hasFilters = Boolean(query || category !== "All");
-  const directory = useDirectory();
+  const directory = useDirectory(false);
   const search = useQuery({
-    queryKey: ["search", query, category],
-    queryFn: ({ signal }) => api<Search>(`/search?${new URLSearchParams({ q: query, category: category === "All" ? "" : category })}`, "GET", undefined, signal),
-    enabled: hasFilters,
-    staleTime: 30_000,
+    ...dishSearch(query, category),
+    enabled: hasFilters && !directory.data,
     placeholderData: keepPreviousData,
   });
   const instantFilteredShops = useMemo(() => {
@@ -255,10 +263,11 @@ export function ShopDirectory({ data }: { data: Storefront }) {
     )}
     <div aria-live="polite" className="sr-only">{announcement}</div>
     {search.isFetching && !shops.length && <Pending label="Searching menus…" />}
-    {search.error && <Problem message={search.error.message} retry={() => search.refetch()} />}
-    {(!search.isFetching || shops.length > 0) && !search.error && (shops.length
+    {directory.error && <Problem message="Menus could not refresh. Check your connection." retry={() => directory.refetch({ cancelRefetch: false })} />}
+    {!directory.data && search.error && <Problem message={search.error.message} retry={() => search.refetch()} />}
+    {(!search.isFetching || shops.length > 0) && (!search.error || directory.data) && (shops.length
       ? <section className="kitchen-list" aria-label="Kitchens">
-          {shops.map(shop => {
+          <WindowedList items={shops} estimate={360}>{shop => {
             const menu = directory.data?.menus[shop.id];
             const products = menu?.products ?? [];
             const needle = query.trim().toLocaleLowerCase();
@@ -295,7 +304,7 @@ export function ShopDirectory({ data }: { data: Storefront }) {
                 </div>
                 {directory.isPending ? (
                   <div className="kitchen-dish-skeleton" aria-label={`Loading ${shop.name} menu`}><span /><span /><span /></div>
-                ) : ordered.length ? (
+                ) : directory.error && !menu ? null : ordered.length ? (
                   <div className="kitchen-dish-rail">
                     {ordered.map(product => {
                       return (
@@ -343,7 +352,7 @@ export function ShopDirectory({ data }: { data: Storefront }) {
                 )}
               </article>
             );
-          })}
+          }}</WindowedList>
         </section>
       : <Empty icon={<SearchIcon />} title="No matches" body="Try a different dish, cuisine or shop name." href="/shops" action="Clear filters" />)}
     {inspecting && inspectedMenu && inspectedProduct && (
